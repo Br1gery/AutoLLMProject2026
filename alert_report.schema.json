@@ -1,0 +1,73 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "event_type": {
+      "enum": [
+        "suspicious_login",
+        "failed_attempts",
+        "phishing",
+        "malware",
+        "expected_activity",
+        "insufficient_data"
+      ],
+      "title": "Event Type",
+      "type": "string"
+    },
+    "priority": {
+      "enum": [
+        "low",
+        "medium",
+        "high",
+        "unknown"
+      ],
+      "title": "Priority",
+      "type": "string"
+    },
+    "evidence": {
+      "items": {
+        "pattern": "\\S",
+        "type": "string"
+      },
+      "title": "Evidence",
+      "type": "array"
+    },
+    "next_check": {
+      "maxLength": 300,
+      "minLength": 1,
+      "pattern": "\\S",
+      "title": "Next Check",
+      "type": "string"
+    },
+    "evidence_count": {
+      "minimum": 0,
+      "title": "Evidence Count",
+      "type": "integer"
+    },
+    "needs_review": {
+      "title": "Needs Review",
+      "type": "boolean"
+    },
+    "analyst_note": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Analyst Note"
+    }
+  },
+  "required": [
+    "event_type",
+    "priority",
+    "evidence",
+    "next_check",
+    "evidence_count",
+    "needs_review"
+  ],
+  "title": "AlertReport",
+  "type": "object"
+}

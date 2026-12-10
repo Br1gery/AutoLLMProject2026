@@ -1,10 +1,20 @@
+import argparse
 import json
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from statistics import mean
 from time import perf_counter, sleep
+from unittest.mock import patch
 
-from main import analyze_alert, analyze_workflow, load_settings
+from main import (
+    AlertReport,
+    analyze_alert,
+    analyze_workflow,
+    generate_report,
+    generate_valid_report,
+    load_settings,
+)
 
 
 CASES = [
@@ -71,17 +81,26 @@ CASES = [
 ]
 
 
-def run_case(analyze, alert: str, event_type: str, priority: str) -> dict:
+def run_case(analyze, alert: str, event_type: str, priority: str, *, generation: bool = False) -> dict:
     request_tokens = []
     result = None
     error = None
+    raw_response = None
+    valid_json = False
     started = perf_counter()
     try:
-        result = analyze(alert, request_tokens=request_tokens)
+        response = analyze(alert, request_tokens=request_tokens)
+        if generation:
+            raw_response = response
+            data = json.loads(raw_response)
+            valid_json = True
+            result = AlertReport.model_validate(data).model_dump()
+        else:
+            result = response
     except (ValueError, RuntimeError, OSError) as exc:
         error = str(exc)
     elapsed = perf_counter() - started
-    return {
+    run = {
         "result": result,
         "error": error,
         "correct": (
@@ -94,31 +113,86 @@ def run_case(analyze, alert: str, event_type: str, priority: str) -> dict:
         "tokens": None if None in request_tokens else sum(request_tokens),
         "tokens_by_call": request_tokens,
     }
+    if generation:
+        run["raw_response"] = raw_response
+        run["valid_json"] = valid_json
+        run["pydantic_valid"] = result is not None
+    return run
 
 
-def summarize(runs: list[dict]) -> dict:
+def summarize(runs: list[dict], *, generation: bool = False) -> dict:
     tokens = [run["tokens"] for run in runs if run["tokens"] is not None]
-    return {
-        "success_rate": mean(run["result"] is not None for run in runs),
-        "accuracy": mean(run["correct"] for run in runs),
+    summary = {
         "mean_seconds": round(mean(run["seconds"] for run in runs), 3),
         "mean_calls": mean(run["calls"] for run in runs),
         "mean_tokens": round(mean(tokens), 1) if tokens else None,
         "token_samples": len(tokens),
     }
+    if generation:
+        summary["valid_json_rate"] = mean(run["valid_json"] for run in runs)
+        summary["pydantic_rate"] = mean(run["pydantic_valid"] for run in runs)
+    else:
+        summary["success_rate"] = mean(run["result"] is not None for run in runs)
+        summary["accuracy"] = mean(run["correct"] for run in runs)
+    return summary
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Сравнение режимов разбора алертов.")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--generation", action="store_true", help="сравнить Prompt-only и JSON Schema")
+    modes.add_argument("--retry-demo", action="store_true", help="показать повторы на заданных ответах")
+    args = parser.parse_args()
+
+    if args.retry_demo:
+        alert = "Владелец подтвердил вход через корпоративный VPN."
+        correct = {
+            "event_type": "expected_activity",
+            "priority": "low",
+            "evidence": [alert],
+            "next_check": "Сверить запись в журнале входов.",
+            "evidence_count": 1,
+            "needs_review": False,
+            "analyst_note": None,
+        }
+        wrong_json = json.dumps({**correct, "evidence_count": 2}, ensure_ascii=False)
+        correct_json = json.dumps(correct, ensure_ascii=False)
+
+        print("Исправление после первого повтора", flush=True)
+        with patch("main.call_openrouter", side_effect=[wrong_json, correct_json]) as calls:
+            report = generate_valid_report(alert, output_format="json-schema")
+            print(f"Ответ принят после {calls.call_count} попыток.", flush=True)
+            print(report.model_dump_json(indent=2), flush=True)
+
+        print("Ошибка сохраняется после двух повторов", flush=True)
+        with patch("main.call_openrouter", return_value=wrong_json) as calls:
+            try:
+                generate_valid_report(alert, output_format="prompt-only")
+            except RuntimeError as error:
+                print(f"Всего попыток: {calls.call_count}. {error}", flush=True)
+            else:
+                raise AssertionError("Ожидалась ошибка валидации.")
+        return
+
     _, model = load_settings()
     started_at = datetime.now(timezone.utc).isoformat()
-    modes = {"one_shot": analyze_alert, "workflow": analyze_workflow}
+    if args.generation:
+        modes = {
+            "prompt_only": partial(generate_report, output_format="prompt-only"),
+            "json_schema": partial(generate_report, output_format="json-schema"),
+        }
+    else:
+        modes = {"one_shot": analyze_alert, "workflow": analyze_workflow}
     records = []
 
     for index, (case_id, alert, event_type, priority) in enumerate(CASES):
         if index:
-            sleep(12)
+            sleep(7 if args.generation else 12)
         order = list(modes) if index % 2 == 0 else list(reversed(modes))
-        runs = {mode: run_case(modes[mode], alert, event_type, priority) for mode in order}
+        runs = {
+            mode: run_case(modes[mode], alert, event_type, priority, generation=args.generation)
+            for mode in order
+        }
         records.append({
             "id": case_id,
             "alert": alert,
@@ -127,9 +201,12 @@ def main() -> None:
         })
         print(f"{index + 1}/{len(CASES)} {case_id}", flush=True)
 
-    summary = {mode: summarize([record["runs"][mode] for record in records]) for mode in modes}
+    summary = {
+        mode: summarize([record["runs"][mode] for record in records], generation=args.generation)
+        for mode in modes
+    }
     report = {"model": model, "started_at": started_at, "summary": summary, "cases": records}
-    output = Path(__file__).with_name("results.json")
+    output = Path(__file__).with_name("generation_results.json" if args.generation else "results.json")
     output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(summary, ensure_ascii=False, indent=2))
 

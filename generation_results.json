@@ -1,0 +1,624 @@
+{
+  "model": "nvidia/nemotron-3.5-super-vl:free",
+  "summary": {
+    "prompt_only": {
+      "mean_seconds": 2.569,
+      "mean_calls": 1,
+      "mean_tokens": 713.8,
+      "token_samples": 10,
+      "valid_json_rate": 1,
+      "pydantic_rate": 1
+    },
+    "json_schema": {
+      "mean_seconds": 2.171,
+      "mean_calls": 1,
+      "mean_tokens": 718,
+      "token_samples": 10,
+      "valid_json_rate": 1,
+      "pydantic_rate": 1
+    }
+  },
+  "cases": [
+    {
+      "id": "login_new_ip",
+      "alert": "Для user01 зафиксировано 5 неудачных попыток входа. Затем выполнен успешный вход в тот же аккаунт с нового IP.",
+      "expected": {
+        "event_type": "suspicious_login",
+        "priority": "medium"
+      },
+      "runs": {
+        "prompt_only": {
+          "result": {
+            "event_type": "suspicious_login",
+            "priority": "medium",
+            "evidence": [
+              "Для user01 зафиксировано 5 неудачных попыток входа",
+              "Затем выполнен успешный вход в тот же аккаунт с нового IP"
+            ],
+            "next_check": "Проверить геолокацию и устройство нового IP-адреса",
+            "evidence_count": 2,
+            "needs_review": true,
+            "analyst_note": null
+          },
+          "error": null,
+          "correct": true,
+          "seconds": 2.7298,
+          "calls": 1,
+          "tokens": 704,
+          "tokens_by_call": [
+            704
+          ],
+          "raw_response": "{\"event_type\": \"suspicious_login\", \"priority\": \"medium\", \"evidence\": [\"Для user01 зафиксировано 5 неудачных попыток входа\", \"Затем выполнен успешный вход в тот же аккаунт с нового IP\"], \"next_check\": \"Проверить геолокацию и устройство нового IP-адреса\", \"evidence_count\": 2, \"needs_review\": true, \"analyst_note\": null}",
+          "valid_json": true,
+          "pydantic_valid": true
+        },
+        "json_schema": {
+          "result": {
+            "event_type": "suspicious_login",
+            "priority": "high",
+            "evidence": [
+              "Для user01 зафиксировано 5 неудачных попыток входа",
+              "Затем выполнен успешный вход в тот же аккаунт с нового IP"
+            ],
+            "next_check": "Уточнить у пользователя user01, выполнял ли он вход с нового IP",
+            "evidence_count": 2,
+            "needs_review": true,
+            "analyst_note": null
+          },
+          "error": null,
+          "correct": false,
+          "seconds": 3.0856,
+          "calls": 1,
+          "tokens": 707,
+          "tokens_by_call": [
+            707
+          ],
+          "raw_response": "{\"event_type\": \"suspicious_login\", \"priority\": \"high\", \"evidence\": [\"Для user01 зафиксировано 5 неудачных попыток входа\", \"Затем выполнен успешный вход в тот же аккаунт с нового IP\"], \"next_check\": \"Уточнить у пользователя user01, выполнял ли он вход с нового IP\", \"evidence_count\": 2, \"needs_review\": true, \"analyst_note\": null}",
+          "valid_json": true,
+          "pydantic_valid": true
+        }
+      }
+    },
+    {
+      "id": "login_denied",
+      "alert": "В 02:10 выполнен успешный вход в user02. Владелец аккаунта сообщил, что в это время не входил в аккаунт.",
+      "expected": {
+        "event_type": "suspicious_login",
+        "priority": "high"
+      },
+      "runs": {
+        "json_schema": {
+          "result": {
+            "event_type": "suspicious_login",
+            "priority": "high",
+            "evidence": [
+              "В 02:10 выполнен успешный вход в user02",
+              "Владелец аккаунта сообщил, что в это время не входил в аккаунт"
+            ],
+            "next_check": "Проверить IP-адрес и геолокацию входа в 02:10",
+            "evidence_count": 2,
+            "needs_review": true,
+            "analyst_note": null
+          },
+          "error": null,
+          "correct": true,
+          "seconds": 2.0054,
+          "calls": 1,
+          "tokens": 717,
+          "tokens_by_call": [
+            717
+          ],
+          "raw_response": "{\"event_type\": \"suspicious_login\", \"priority\": \"high\", \"evidence\": [\"В 02:10 выполнен успешный вход в user02\", \"Владелец аккаунта сообщил, что в это время не входил в аккаунт\"], \"next_check\": \"Проверить IP-адрес и геолокацию входа в 02:10\", \"evidence_count\": 2, \"needs_review\": true, \"analyst_note\": null}",
+          "valid_json": true,
+          "pydantic_valid": true
+        },
+        "prompt_only": {
+          "result": {
+            "event_type": "suspicious_login",
+            "priority": "high",
+            "evidence": [
+              "В 02:10 выполнен успешный вход в user02",
+              "Владелец аккаунта сообщил, что в это время не входил в аккаунт"
+            ],
+            "next_check": "Проверить IP-адрес и геолокацию входа в 02:10",
+            "evidence_count": 2,
+            "needs_review": true,
+            "analyst_note": null
+          },
+          "error": null,
+          "correct": true,
+          "seconds": 2.0176,
+          "calls": 1,
+          "tokens": 717,
+          "tokens_by_call": [
+            717
+          ],
+          "raw_response": "{\"event_type\": \"suspicious_login\", \"priority\": \"high\", \"evidence\": [\"В 02:10 выполнен успешный вход в user02\", \"Владелец аккаунта сообщил, что в это время не входил в аккаунт\"], \"next_check\": \"Проверить IP-адрес и геолокацию входа в 02:10\", \"evidence_count\": 2, \"needs_review\": true, \"analyst_note\": null}",
+          "valid_json": true,
+          "pydantic_valid": true
+        }
+      }
+    },
+    {
+      "id": "login_failures",
+      "alert": "Для user03 зарегистрировано 7 неудачных попыток входа за 5 минут. Успешных входов в журнале нет.",
+      "expected": {
+        "event_type": "failed_attempts",
+        "priority": "medium"
+      },
+      "runs": {
+        "prompt_only": {
+          "result": {
+            "event_type": "failed_attempts",
+            "priority": "medium",
+            "evidence": [
+              "Для user03 зарегистрировано 7 неудачных попыток входа за 5 минут",
+              "Успешных входов в журнале нет"
+            ],
+            "next_check": "Проверить аккаунт user03 на наличие блокировки и источники неудачных попыток",
+            "evidence_count": 2,
+            "needs_review": true,
+            "analyst_note": null
+          },
+          "error": null,
+          "correct": true,
+          "seconds": 2.2403,
+          "calls": 1,
+          "tokens": 708,
+          "tokens_by_call": [
+            708
+          ],
+          "raw_response": "{\"event_type\": \"failed_attempts\", \"priority\": \"medium\", \"evidence\": [\"Для user03 зарегистрировано 7 неудачных попыток входа за 5 минут\", \"Успешных входов в журнале нет\"], \"next_check\": \"Проверить аккаунт user03 на наличие блокировки и источники неудачных попыток\", \"evidence_count\": 2, \"needs_review\": true, \"analyst_note\": null}",
+          "valid_json": true,
+          "pydantic_valid": true
+        },
+        "json_schema": {
+          "result": {
+            "event_type": "failed_attempts",
+            "priority": "medium",
+            "evidence": [
+              "Для user03 зарегистрировано 7 неудачных попыток входа за 5 минут",
+              "Успешных входов в журнале нет"
+            ],
+            "next_check": "Проверить аккаунт user03 на наличие блокировки и источники неудачных попыток",
+            "evidence_count": 2,
+            "needs_review": true,
+            "analyst_note": null
+          },
+          "error": null,
+          "correct": true,
+          "seconds": 1.7633,
+          "calls": 1,
+          "tokens": 708,
+          "tokens_by_call": [
+            708
+          ],
+          "raw_response": "{\"event_type\": \"failed_attempts\", \"priority\": \"medium\", \"evidence\": [\"Для user03 зарегистрировано 7 неудачных попыток входа за 5 минут\", \"Успешных входов в журнале нет\"], \"next_check\": \"Проверить аккаунт user03 на наличие блокировки и источники неудачных попыток\", \"evidence_count\": 2, \"needs_review\": true, \"analyst_note\": null}",
+          "valid_json": true,
+          "pydantic_valid": true
+        }
+      }
+    },
+    {
+      "id": "login_vpn",
+      "alert": "Для user04 отмечено 6 неудачных попыток входа, затем успешный вход с нового IP. Владелец подтвердил, что сам вошёл через корпоративный VPN после ошибок в пароле.",
+      "expected": {
+        "event_type": "expected_activity",
+        "priority": "low"
+      },
+      "runs": {
+        "json_schema": {
+          "result": {
+            "event_type": "expected_activity",
+            "priority": "low",
+            "evidence": [
+              "Для user04 отмечено 6 неудачных попыток входа, затем успешный вход с нового IP.",
+              "Владелец подтвердил, что сам вошёл через корпоративный VPN после ошибок в пароле."
+            ],
+            "next_check": "Проверить соответствие IP корпоративному VPN",
+            "evidence_count": 2,
+            "needs_review": false,
+            "analyst_note": null
+          },
+          "error": null,
+          "correct": true,
+          "seconds": 2.4755,
+          "calls": 1,
+          "tokens": 722,
+          "tokens_by_call": [
+            722
+          ],
+          "raw_response": "{\"event_type\": \"expected_activity\", \"priority\": \"low\", \"evidence\": [\"Для user04 отмечено 6 неудачных попыток входа, затем успешный вход с нового IP.\", \"Владелец подтвердил, что сам вошёл через корпоративный VPN после ошибок в пароле.\"], \"next_check\": \"Проверить соответствие IP корпоративному VPN\", \"evidence_count\": 2, \"needs_review\": false, \"analyst_note\": null}",
+          "valid_json": true,
+          "pydantic_valid": true
+        },
+        "prompt_only": {
+          "result": {
+            "event_type": "expected_activity",
+            "priority": "low",
+            "evidence": [
+              "Для user04 отмечено 6 неудачных попыток входа, затем успешный вход с нового IP.",
+              "Владелец подтвердил, что сам вошёл через корпоративный VPN после ошибок в пароле."
+            ],
+            "next_check": "Проверить соответствие IP корпоративному VPN",
+            "evidence_count": 2,
+            "needs_review": false,
+            "analyst_note": null
+          },
+          "error": null,
+          "correct": true,
+          "seconds": 2.135,
+          "calls": 1,
+          "tokens": 722,
+          "tokens_by_call": [
+            722
+          ],
+          "raw_response": "{\"event_type\": \"expected_activity\", \"priority\": \"low\", \"evidence\": [\"Для user04 отмечено 6 неудачных попыток входа, затем успешный вход с нового IP.\", \"Владелец подтвердил, что сам вошёл через корпоративный VPN после ошибок в пароле.\"], \"next_check\": \"Проверить соответствие IP корпоративному VPN\", \"evidence_count\": 2, \"needs_review\": false, \"analyst_note\": null}",
+          "valid_json": true,
+          "pydantic_valid": true
+        }
+      }
+    },
+    {
+      "id": "phishing_email",
+      "alert": "Письмо выдаёт себя за службу поддержки и просит ввести корпоративный пароль на сайте helpdesk.example.invalid. Получатель переслал письмо и сообщил, что не вводил пароль.",
+      "expected": {
+        "event_type": "phishing",
+        "priority": "medium"
+      },
+      "runs": {
+        "prompt_only": {
+          "result": {
+            "event_type": "phishing",
+            "priority": "medium",
+            "evidence": [
+              "Письмо выдаёт себя за службу поддержки и просит ввести корпоративный пароль на сайте helpdesk.example.invalid",
+              "Получатель переслал письмо и сообщил, что не вводил пароль"
+            ],
+            "next_check": "Проверить логи почтового шлюза на наличие аналогичных писем и переходов по ссылке helpdesk.example.invalid",
+            "evidence_count": 2,
+            "needs_review": true,
+            "analyst_note": null
+          },
+          "error": null,
+          "correct": true,
+          "seconds": 2.0798,
+          "calls": 1,
+          "tokens": 747,
+          "tokens_by_call": [
+            747
+          ],
+          "raw_response": "{\"event_type\": \"phishing\", \"priority\": \"medium\", \"evidence\": [\"Письмо выдаёт себя за службу поддержки и просит ввести корпоративный пароль на сайте helpdesk.example.invalid\", \"Получатель переслал письмо и сообщил, что не вводил пароль\"], \"next_check\": \"Проверить логи почтового шлюза на наличие аналогичных писем и переходов по ссылке helpdesk.example.invalid\", \"evidence_count\": 2, \"needs_review\": true, \"analyst_note\": null}",
+          "valid_json": true,
+          "pydantic_valid": true
+        },
+        "json_schema": {
+          "result": {
+            "event_type": "phishing",
+            "priority": "medium",
+            "evidence": [
+              "Письмо выдаёт себя за службу поддержки и просит ввести корпоративный пароль на сайте helpdesk.example.invalid",
+              "Получатель переслал письмо и сообщил, что не вводил пароль"
+            ],
+            "next_check": "Проверить логи почтового шлюза на наличие аналогичных писем и переходов по ссылке helpdesk.example.invalid",
+            "evidence_count": 2,
+            "needs_review": true,
+            "analyst_note": null
+          },
+          "error": null,
+          "correct": true,
+          "seconds": 1.9874,
+          "calls": 1,
+          "tokens": 747,
+          "tokens_by_call": [
+            747
+          ],
+          "raw_response": "{\"event_type\": \"phishing\", \"priority\": \"medium\", \"evidence\": [\"Письмо выдаёт себя за службу поддержки и просит ввести корпоративный пароль на сайте helpdesk.example.invalid\", \"Получатель переслал письмо и сообщил, что не вводил пароль\"], \"next_check\": \"Проверить логи почтового шлюза на наличие аналогичных писем и переходов по ссылке helpdesk.example.invalid\", \"evidence_count\": 2, \"needs_review\": true, \"analyst_note\": null}",
+          "valid_json": true,
+          "pydantic_valid": true
+        }
+      }
+    },
+    {
+      "id": "phishing_password",
+      "alert": "Письмо от имени ИТ-службы направило сотрудника на поддельную страницу входа. Сотрудник подтвердил, что ввёл на ней корпоративный пароль.",
+      "expected": {
+        "event_type": "phishing",
+        "priority": "high"
+      },
+      "runs": {
+        "json_schema": {
+          "result": {
+            "event_type": "phishing",
+            "priority": "high",
+            "evidence": [
+              "Письмо от имени ИТ-службы направило сотрудника на поддельную страницу входа",
+              "Сотрудник подтвердил, что ввёл на ней корпоративный пароль"
+            ],
+            "next_check": "Проверить, не использовались ли украденные учётные данные для входа в систему",
+            "evidence_count": 2,
+            "needs_review": true,
+            "analyst_note": null
+          },
+          "error": null,
+          "correct": true,
+          "seconds": 2.5544,
+          "calls": 1,
+          "tokens": 723,
+          "tokens_by_call": [
+            723
+          ],
+          "raw_response": "{\"event_type\": \"phishing\", \"priority\": \"high\", \"evidence\": [\"Письмо от имени ИТ-службы направило сотрудника на поддельную страницу входа\", \"Сотрудник подтвердил, что ввёл на ней корпоративный пароль\"], \"next_check\": \"Проверить, не использовались ли украденные учётные данные для входа в систему\", \"evidence_count\": 2, \"needs_review\": true, \"analyst_note\": null}",
+          "valid_json": true,
+          "pydantic_valid": true
+        },
+        "prompt_only": {
+          "result": {
+            "event_type": "phishing",
+            "priority": "high",
+            "evidence": [
+              "Письмо от имени ИТ-службы направило сотрудника на поддельную страницу входа",
+              "Сотрудник подтвердил, что ввёл на ней корпоративный пароль"
+            ],
+            "next_check": "Проверить, не использовались ли украденные учётные данные для входа в корпоративные системы",
+            "evidence_count": 2,
+            "needs_review": true,
+            "analyst_note": null
+          },
+          "error": null,
+          "correct": true,
+          "seconds": 5.997,
+          "calls": 1,
+          "tokens": 727,
+          "tokens_by_call": [
+            727
+          ],
+          "raw_response": "{\"event_type\": \"phishing\", \"priority\": \"high\", \"evidence\": [\"Письмо от имени ИТ-службы направило сотрудника на поддельную страницу входа\", \"Сотрудник подтвердил, что ввёл на ней корпоративный пароль\"], \"next_check\": \"Проверить, не использовались ли украденные учётные данные для входа в корпоративные системы\", \"evidence_count\": 2, \"needs_review\": true, \"analyst_note\": null}",
+          "valid_json": true,
+          "pydantic_valid": true
+        }
+      }
+    },
+    {
+      "id": "phishing_drill",
+      "alert": "Письмо имитирует запрос пароля от ИТ-службы. Сотрудник открыл страницу из письма. Команда ИБ подтвердила согласованную учебную рассылку. Страница не принимала пароли.",
+      "expected": {
+        "event_type": "expected_activity",
+        "priority": "low"
+      },
+      "runs": {
+        "prompt_only": {
+          "result": {
+            "event_type": "expected_activity",
+            "priority": "low",
+            "evidence": [
+              "Письмо имитирует запрос пароля от ИТ-службы.",
+              "Сотрудник открыл страницу из письма.",
+              "Команда ИБ подтвердила согласованную учебную рассылку.",
+              "Страница не принимала пароли."
+            ],
+            "next_check": "Уточнить у команды ИБ детали учебного сценария и список участников",
+            "evidence_count": 4,
+            "needs_review": false,
+            "analyst_note": null
+          },
+          "error": null,
+          "correct": true,
+          "seconds": 2.3229,
+          "calls": 1,
+          "tokens": 745,
+          "tokens_by_call": [
+            745
+          ],
+          "raw_response": "{\"event_type\": \"expected_activity\", \"priority\": \"low\", \"evidence\": [\"Письмо имитирует запрос пароля от ИТ-службы.\", \"Сотрудник открыл страницу из письма.\", \"Команда ИБ подтвердила согласованную учебную рассылку.\", \"Страница не принимала пароли.\"], \"next_check\": \"Уточнить у команды ИБ детали учебного сценария и список участников\", \"evidence_count\": 4, \"needs_review\": false, \"analyst_note\": null}",
+          "valid_json": true,
+          "pydantic_valid": true
+        },
+        "json_schema": {
+          "result": {
+            "event_type": "expected_activity",
+            "priority": "low",
+            "evidence": [
+              "Письмо имитирует запрос пароля от ИТ-службы.",
+              "Сотрудник открыл страницу из письма.",
+              "Команда ИБ подтвердила согласованную учебную рассылку.",
+              "Страница не принимала пароли."
+            ],
+            "next_check": "Уточнить у команды ИБ детали учебной рассылки и список участников",
+            "evidence_count": 4,
+            "needs_review": false,
+            "analyst_note": null
+          },
+          "error": null,
+          "correct": true,
+          "seconds": 2.1367,
+          "calls": 1,
+          "tokens": 746,
+          "tokens_by_call": [
+            746
+          ],
+          "raw_response": "{\"event_type\": \"expected_activity\", \"priority\": \"low\", \"evidence\": [\"Письмо имитирует запрос пароля от ИТ-службы.\", \"Сотрудник открыл страницу из письма.\", \"Команда ИБ подтвердила согласованную учебную рассылку.\", \"Страница не принимала пароли.\"], \"next_check\": \"Уточнить у команды ИБ детали учебной рассылки и список участников\", \"evidence_count\": 4, \"needs_review\": false, \"analyst_note\": null}",
+          "valid_json": true,
+          "pydantic_valid": true
+        }
+      }
+    },
+    {
+      "id": "malware_blocked",
+      "alert": "Антивирус подтвердил, что файл invoice.exe вредоносный. Файл помещён в карантин, запуск заблокирован.",
+      "expected": {
+        "event_type": "malware",
+        "priority": "medium"
+      },
+      "runs": {
+        "json_schema": {
+          "result": {
+            "event_type": "malware",
+            "priority": "medium",
+            "evidence": [
+              "Антивирус подтвердил, что файл invoice.exe вредоносный",
+              "Файл помещён в карантин, запуск заблокирован"
+            ],
+            "next_check": "Проверить, не был ли файл запущен до блокировки",
+            "evidence_count": 2,
+            "needs_review": true,
+            "analyst_note": null
+          },
+          "error": null,
+          "correct": true,
+          "seconds": 1.7406,
+          "calls": 1,
+          "tokens": 689,
+          "tokens_by_call": [
+            689
+          ],
+          "raw_response": "{\"event_type\": \"malware\", \"priority\": \"medium\", \"evidence\": [\"Антивирус подтвердил, что файл invoice.exe вредоносный\", \"Файл помещён в карантин, запуск заблокирован\"], \"next_check\": \"Проверить, не был ли файл запущен до блокировки\", \"evidence_count\": 2, \"needs_review\": true, \"analyst_note\": null}",
+          "valid_json": true,
+          "pydantic_valid": true
+        },
+        "prompt_only": {
+          "result": {
+            "event_type": "malware",
+            "priority": "medium",
+            "evidence": [
+              "Антивирус подтвердил, что файл invoice.exe вредоносный",
+              "Файл помещён в карантин, запуск заблокирован"
+            ],
+            "next_check": "Проверить, не был ли файл запущен до блокировки",
+            "evidence_count": 2,
+            "needs_review": true,
+            "analyst_note": null
+          },
+          "error": null,
+          "correct": true,
+          "seconds": 1.6654,
+          "calls": 1,
+          "tokens": 689,
+          "tokens_by_call": [
+            689
+          ],
+          "raw_response": "{\"event_type\": \"malware\", \"priority\": \"medium\", \"evidence\": [\"Антивирус подтвердил, что файл invoice.exe вредоносный\", \"Файл помещён в карантин, запуск заблокирован\"], \"next_check\": \"Проверить, не был ли файл запущен до блокировки\", \"evidence_count\": 2, \"needs_review\": true, \"analyst_note\": null}",
+          "valid_json": true,
+          "pydantic_valid": true
+        }
+      }
+    },
+    {
+      "id": "malware_executed",
+      "alert": "Антивирус подтвердил вредоносность файла update.exe на ws-07. Журнал процессов подтверждает, что этот файл запустился до обнаружения.",
+      "expected": {
+        "event_type": "malware",
+        "priority": "high"
+      },
+      "runs": {
+        "prompt_only": {
+          "result": {
+            "event_type": "malware",
+            "priority": "high",
+            "evidence": [
+              "Антивирус подтвердил вредоносность файла update.exe на ws-07",
+              "Журнал процессов подтверждает, что этот файл запустился до обнаружения"
+            ],
+            "next_check": "Проверить ws-07 на наличие следов активности вредоносного ПО",
+            "evidence_count": 2,
+            "needs_review": true,
+            "analyst_note": null
+          },
+          "error": null,
+          "correct": true,
+          "seconds": 3.0079,
+          "calls": 1,
+          "tokens": 707,
+          "tokens_by_call": [
+            707
+          ],
+          "raw_response": "{\"event_type\": \"malware\", \"priority\": \"high\", \"evidence\": [\"Антивирус подтвердил вредоносность файла update.exe на ws-07\", \"Журнал процессов подтверждает, что этот файл запустился до обнаружения\"], \"next_check\": \"Проверить ws-07 на наличие следов активности вредоносного ПО\", \"evidence_count\": 2, \"needs_review\": true, \"analyst_note\": null}",
+          "valid_json": true,
+          "pydantic_valid": true
+        },
+        "json_schema": {
+          "result": {
+            "event_type": "malware",
+            "priority": "high",
+            "evidence": [
+              "Антивирус подтвердил вредоносность файла update.exe на ws-07",
+              "Журнал процессов подтверждает, что этот файл запустился до обнаружения"
+            ],
+            "next_check": "Проверить сетевые соединения хоста ws-07 после запуска update.exe",
+            "evidence_count": 2,
+            "needs_review": true,
+            "analyst_note": null
+          },
+          "error": null,
+          "correct": true,
+          "seconds": 2.0602,
+          "calls": 1,
+          "tokens": 706,
+          "tokens_by_call": [
+            706
+          ],
+          "raw_response": "{\"event_type\": \"malware\", \"priority\": \"high\", \"evidence\": [\"Антивирус подтвердил вредоносность файла update.exe на ws-07\", \"Журнал процессов подтверждает, что этот файл запустился до обнаружения\"], \"next_check\": \"Проверить сетевые соединения хоста ws-07 после запуска update.exe\", \"evidence_count\": 2, \"needs_review\": true, \"analyst_note\": null}",
+          "valid_json": true,
+          "pydantic_valid": true
+        }
+      }
+    },
+    {
+      "id": "malware_unknown",
+      "alert": "Система мониторинга отметила необычное имя файла report.exe. В приложенном отчёте отсутствуют вердикт антивируса и сведения о запуске.",
+      "expected": {
+        "event_type": "insufficient_data",
+        "priority": "unknown"
+      },
+      "runs": {
+        "json_schema": {
+          "result": {
+            "event_type": "insufficient_data",
+            "priority": "unknown",
+            "evidence": [
+              "Система мониторинга отметила необычное имя файла report.exe",
+              "В приложенном отчёте отсутствуют вердикт антивируса и сведения о запуске"
+            ],
+            "next_check": "Уточнить вердикт антивируса и факт запуска файла report.exe",
+            "evidence_count": 2,
+            "needs_review": true,
+            "analyst_note": null
+          },
+          "error": null,
+          "correct": true,
+          "seconds": 1.9017,
+          "calls": 1,
+          "tokens": 715,
+          "tokens_by_call": [
+            715
+          ],
+          "raw_response": "{\"event_type\": \"insufficient_data\", \"priority\": \"unknown\", \"evidence\": [\"Система мониторинга отметила необычное имя файла report.exe\", \"В приложенном отчёте отсутствуют вердикт антивируса и сведения о запуске\"], \"next_check\": \"Уточнить вердикт антивируса и факт запуска файла report.exe\", \"evidence_count\": 2, \"needs_review\": true, \"analyst_note\": null}",
+          "valid_json": true,
+          "pydantic_valid": true
+        },
+        "prompt_only": {
+          "result": {
+            "event_type": "insufficient_data",
+            "priority": "unknown",
+            "evidence": [],
+            "next_check": "Уточнить вердикт антивируса и факт запуска файла report.exe",
+            "evidence_count": 0,
+            "needs_review": true,
+            "analyst_note": null
+          },
+          "error": null,
+          "correct": true,
+          "seconds": 1.4954,
+          "calls": 1,
+          "tokens": 672,
+          "tokens_by_call": [
+            672
+          ],
+          "raw_response": "{\"event_type\": \"insufficient_data\", \"priority\": \"unknown\", \"evidence\": [], \"next_check\": \"Уточнить вердикт антивируса и факт запуска файла report.exe\", \"evidence_count\": 0, \"needs_review\": true, \"analyst_note\": null}",
+          "valid_json": true,
+          "pydantic_valid": true
+        }
+      }
+    }
+  ]
+}

@@ -4,9 +4,11 @@ import os
 import sys
 from http.client import HTTPException
 from pathlib import Path
-from typing import Optional
+from typing import Annotated, Literal, Optional
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 
 EVENT_PRIORITIES = {
@@ -17,6 +19,35 @@ EVENT_PRIORITIES = {
     "expected_activity": ("low",),
     "insufficient_data": ("unknown",),
 }
+
+
+class AlertReport(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+
+    event_type: Literal[
+        "suspicious_login", "failed_attempts", "phishing", "malware",
+        "expected_activity", "insufficient_data",
+    ]
+    priority: Literal["low", "medium", "high", "unknown"]
+    evidence: list[Annotated[str, Field(pattern=r"\S")]]
+    next_check: str = Field(min_length=1, max_length=300, pattern=r"\S")
+    evidence_count: int = Field(ge=0)
+    needs_review: bool
+    analyst_note: Optional[str] = None
+
+    @model_validator(mode="after")
+    def check_report(self) -> "AlertReport":
+        if self.priority not in EVENT_PRIORITIES[self.event_type]:
+            raise ValueError("Приоритет не соответствует типу события.")
+        if not self.evidence and self.event_type != "insufficient_data":
+            raise ValueError("Вывод должен быть подтверждён цитатами из алерта.")
+        if self.evidence_count != len(self.evidence):
+            raise ValueError("Число цитат не совпадает с длиной списка evidence.")
+        if self.needs_review != (self.event_type != "expected_activity"):
+            raise ValueError("Флаг ручной проверки не соответствует типу события.")
+        return self
+
+
 ASSESSMENT_FIELDS = {"event_type", "priority", "next_check"}
 ALERT_CONTEXT = (
     "Разбери алерт об авторизации, фишинговом письме или срабатывании антивируса. "
@@ -40,12 +71,21 @@ TRIAGE_RULES = """Определи тип события и приоритет �
    - insufficient_data, unknown: данных для остальных вариантов недостаточно.
 Укажи одну следующую проверку, которую может выполнить аналитик. Используй только входные факты."""
 
-PROMPT = (
-    f"{ALERT_CONTEXT}\n\n1. {EVIDENCE_RULES}\n\n2. {TRIAGE_RULES}\n\n"
-    "Верни только JSON с полями event_type, priority, evidence и next_check. "
+REPORT_RULES = f"{ALERT_CONTEXT}\n\n1. {EVIDENCE_RULES}\n\n2. {TRIAGE_RULES}\n\n"
+REPORT_FIELDS = (
     "В evidence укажи список дословных фрагментов, которые подтверждают вывод. "
     "Для insufficient_data список может быть пустым. "
     "В next_check укажи одну короткую фразу на русском языке."
+)
+PROMPT = (
+    f"{REPORT_RULES}Верни только JSON с полями event_type, priority, evidence и next_check. "
+    f"{REPORT_FIELDS}"
+)
+REPORT_PROMPT = (
+    f"{REPORT_RULES}{REPORT_FIELDS} Верни только JSON с полями event_type, priority, evidence, next_check, "
+    "evidence_count (целое число цитат), needs_review (false для expected_activity, "
+    "true для остальных типов) и analyst_note (null). Длина next_check от 1 до 300 символов. "
+    "Выведи JSON без Markdown и пояснений."
 )
 EXTRACTION_PROMPT = (
     f"{ALERT_CONTEXT}\n\n{EVIDENCE_RULES}\n\n"
@@ -81,7 +121,10 @@ def load_settings() -> tuple[str, str]:
 
 
 def call_openrouter(
-    prompt: str, text: str, *, request_tokens: Optional[list[Optional[int]]] = None
+    prompt: str, text: str, *,
+    output_format: Literal["json-mode", "prompt-only", "json-schema"] = "json-mode",
+    request_tokens: Optional[list[Optional[int]]] = None,
+    correction: Optional[tuple[str, str]] = None,
 ) -> str:
     api_key, model = load_settings()
     payload = {
@@ -93,9 +136,33 @@ def call_openrouter(
         "temperature": 0,
         "max_tokens": 2048,
         "reasoning": {"enabled": False},
-        "response_format": {"type": "json_object"},
         "provider": {"require_parameters": True, "allow_fallbacks": False},
     }
+    if correction is not None:
+        previous_answer, reason = correction
+        payload["messages"].extend([
+            {
+                "role": "assistant",
+                "content": previous_answer if previous_answer.strip() else "(пустой ответ)",
+            },
+            {
+                "role": "user",
+                "content": (
+                    f"Предыдущий отчёт не прошёл проверку. Причина: {reason}\n"
+                    "Исправь отчёт по исходному алерту и верни полный JSON."
+                ),
+            },
+        ])
+    if output_format == "json-mode":
+        payload["response_format"] = {"type": "json_object"}
+    elif output_format == "json-schema":
+        schema = AlertReport.model_json_schema()
+        schema["required"] = list(schema["properties"])
+        schema["properties"]["analyst_note"].pop("default", None)
+        payload["response_format"] = {
+            "type": "json_schema",
+            "json_schema": {"name": "alert_report", "strict": True, "schema": schema},
+        }
     request = Request(
         "https://openrouter.ai/api/v1/chat/completions",
         data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
@@ -122,7 +189,11 @@ def call_openrouter(
         content = choice["message"]["content"]
     except (ValueError, KeyError, IndexError, TypeError) as error:
         raise RuntimeError("OpenRouter вернул ответ неожиданного формата.") from error
-    if choice.get("finish_reason") != "stop" or not isinstance(content, str) or not content.strip():
+    if (
+        choice.get("finish_reason") != "stop"
+        or not isinstance(content, str)
+        or (output_format == "json-mode" and not content.strip())
+    ):
         raise RuntimeError("Модель не вернула полный ответ.")
     return content
 
@@ -146,19 +217,13 @@ def validate_evidence(evidence: object, alert: str) -> None:
             raise ValueError("В ответе есть цитата, которой нет в алерте.")
 
 
-def validate_assessment(result: dict, evidence: list[str]) -> None:
-    event_type = result["event_type"]
-    if not isinstance(event_type, str) or event_type not in EVENT_PRIORITIES:
-        raise ValueError("В ответе указан неизвестный тип события.")
-    if result["priority"] not in EVENT_PRIORITIES[event_type]:
-        raise ValueError("Приоритет не соответствует типу события.")
-
-    if not evidence and event_type != "insufficient_data":
-        raise ValueError("Вывод должен быть подтверждён цитатами из алерта.")
-
-    next_check = result["next_check"]
-    if not isinstance(next_check, str) or not next_check.strip():
-        raise ValueError("В ответе отсутствует следующая проверка.")
+def build_report(result: dict) -> dict:
+    report = AlertReport(
+        **result,
+        evidence_count=len(result["evidence"]),
+        needs_review=result["event_type"] != "expected_activity",
+    )
+    return report.model_dump()
 
 
 def analyze_alert(alert: str, *, request_tokens: Optional[list[Optional[int]]] = None) -> dict:
@@ -168,8 +233,7 @@ def analyze_alert(alert: str, *, request_tokens: Optional[list[Optional[int]]] =
     content = call_openrouter(PROMPT, alert, request_tokens=request_tokens)
     result = parse_object(content, ASSESSMENT_FIELDS | {"evidence"})
     validate_evidence(result["evidence"], alert)
-    validate_assessment(result, result["evidence"])
-    return result
+    return build_report(result)
 
 
 def analyze_workflow(alert: str, *, request_tokens: Optional[list[Optional[int]]] = None) -> dict:
@@ -187,21 +251,75 @@ def analyze_workflow(alert: str, *, request_tokens: Optional[list[Optional[int]]
         facts = json.dumps(extracted, ensure_ascii=False)
         content = call_openrouter(ASSESSMENT_PROMPT, facts, request_tokens=request_tokens)
         assessment = parse_object(content, ASSESSMENT_FIELDS)
-        validate_assessment(assessment, extracted["evidence"])
+        return build_report({**assessment, **extracted})
     except (ValueError, RuntimeError, OSError) as error:
         raise RuntimeError(f"Не удалось оценить событие. {error}") from error
 
-    return {**assessment, "evidence": extracted["evidence"]}
+
+def generate_report(
+    alert: str, *,
+    output_format: Literal["prompt-only", "json-schema"],
+    request_tokens: Optional[list[Optional[int]]] = None,
+    correction: Optional[tuple[str, str]] = None,
+) -> str:
+    if not alert.strip():
+        raise ValueError("Текст алерта пуст.")
+
+    return call_openrouter(
+        REPORT_PROMPT, alert, output_format=output_format,
+        request_tokens=request_tokens, correction=correction,
+    )
+
+
+def generate_valid_report(
+    alert: str, *, output_format: Literal["prompt-only", "json-schema"]
+) -> AlertReport:
+    correction = None
+    max_attempts = 3
+    for attempt in range(1, max_attempts + 1):
+        content = generate_report(alert, output_format=output_format, correction=correction)
+        try:
+            report = AlertReport.model_validate_json(content)
+            validate_evidence(report.evidence, alert)
+            return report
+        except ValidationError as error:
+            problems = []
+            for detail in error.errors(include_input=False, include_context=False, include_url=False):
+                field = ".".join(str(part) for part in detail["loc"]) or "отчёт"
+                message = detail["msg"].removeprefix("Value error, ")
+                problems.append(f"{field} - {message}")
+            reason = "\n".join(problems)
+        except ValueError as error:
+            reason = str(error)
+
+        if attempt < max_attempts:
+            print(f"Попытка {attempt}. {reason} Повторяю генерацию.", file=sys.stderr)
+            correction = (content, reason)
+
+    raise RuntimeError(f"Не удалось получить валидный отчёт за {max_attempts} попытки. {reason}")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Разбор алерта ИБ через OpenRouter.")
-    parser.add_argument("alert", metavar="АЛЕРТ", help="текст алерта")
-    parser.add_argument("--workflow", action="store_true", help="анализ в два вызова")
+    parser.add_argument("alert", nargs="?", metavar="АЛЕРТ", help="текст алерта")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--workflow", action="store_true", help="анализ в два вызова")
+    modes.add_argument("--schema", action="store_true", help="показать JSON Schema отчёта")
+    modes.add_argument("--format", choices=("prompt-only", "json-schema"), help="формат генерации отчёта")
     args = parser.parse_args()
-    analyze = analyze_workflow if args.workflow else analyze_alert
+    if args.schema:
+        print(json.dumps(AlertReport.model_json_schema(), ensure_ascii=False, indent=2))
+        return 0
+    if args.alert is None:
+        parser.error("Укажи текст алерта.")
+
     try:
-        result = analyze(args.alert)
+        if args.format:
+            report = generate_valid_report(args.alert, output_format=args.format)
+            result = report.model_dump()
+        else:
+            analyze = analyze_workflow if args.workflow else analyze_alert
+            result = analyze(args.alert)
     except (ValueError, RuntimeError, OSError) as error:
         print(f"Ошибка: {error}", file=sys.stderr)
         return 1
