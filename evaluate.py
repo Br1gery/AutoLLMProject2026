@@ -1,12 +1,17 @@
 import argparse
 import json
-from datetime import datetime, timezone
+import sys
+from contextlib import redirect_stderr, redirect_stdout
 from functools import partial
+from io import StringIO
 from pathlib import Path
 from statistics import mean
 from time import perf_counter, sleep
 from unittest.mock import patch
 
+from pydantic import ValidationError
+
+import main as assistant
 from main import (
     AlertReport,
     analyze_alert,
@@ -80,23 +85,43 @@ CASES = [
     ),
 ]
 
+TEST_CASES = CASES + [
+    (
+        "login_below_threshold",
+        "Журнал содержит две неудачные попытки входа в user05. "
+        "Данных об успешном входе и подтверждения от владельца нет.",
+        "insufficient_data", "unknown",
+    ),
+    (
+        "malware_two_files",
+        "На ws-08 антивирус поместил вредоносный файл invoice.exe в карантин до запуска. "
+        "Журнал процессов содержит запуск другого файла, editor.exe.",
+        "malware", "medium",
+    ),
+]
 
-def run_case(analyze, alert: str, event_type: str, priority: str, *, generation: bool = False) -> dict:
+
+def run_case(analyze, alert: str, event_type: str, priority: str, *,
+             generation: bool = False, retry: bool = False) -> dict:
     request_tokens = []
+    attempts = []
     result = None
     error = None
     raw_response = None
     valid_json = False
     started = perf_counter()
     try:
-        response = analyze(alert, request_tokens=request_tokens)
-        if generation:
+        if retry:
+            report = analyze(alert, request_tokens=request_tokens, attempts=attempts)
+            result = report.model_dump()
+        elif generation:
+            response = analyze(alert, request_tokens=request_tokens)
             raw_response = response
             data = json.loads(raw_response)
             valid_json = True
             result = AlertReport.model_validate(data).model_dump()
         else:
-            result = response
+            result = analyze(alert, request_tokens=request_tokens)
     except (ValueError, RuntimeError, OSError) as exc:
         error = str(exc)
     elapsed = perf_counter() - started
@@ -113,14 +138,17 @@ def run_case(analyze, alert: str, event_type: str, priority: str, *, generation:
         "tokens": None if None in request_tokens else sum(request_tokens),
         "tokens_by_call": request_tokens,
     }
-    if generation:
+    if retry:
+        run["attempts"] = attempts
+        run["retries"] = max(0, len(request_tokens) - 1)
+    elif generation:
         run["raw_response"] = raw_response
         run["valid_json"] = valid_json
         run["pydantic_valid"] = result is not None
     return run
 
 
-def summarize(runs: list[dict], *, generation: bool = False) -> dict:
+def summarize(runs: list[dict], *, generation: bool = False, retry: bool = False) -> dict:
     tokens = [run["tokens"] for run in runs if run["tokens"] is not None]
     summary = {
         "mean_seconds": round(mean(run["seconds"] for run in runs), 3),
@@ -128,7 +156,18 @@ def summarize(runs: list[dict], *, generation: bool = False) -> dict:
         "mean_tokens": round(mean(tokens), 1) if tokens else None,
         "token_samples": len(tokens),
     }
-    if generation:
+    if retry:
+        for field in ("valid_json", "pydantic_valid"):
+            summary[f"first_{field}_rate"] = mean(
+                bool(run["attempts"] and run["attempts"][0][field]) for run in runs
+            )
+            summary[f"final_{field}_rate"] = mean(
+                bool(run["attempts"] and run["attempts"][-1][field]) for run in runs
+            )
+        summary["total_retries"] = sum(run["retries"] for run in runs)
+        summary["total_tokens"] = sum(tokens) if len(tokens) == len(runs) else None
+        summary["accuracy"] = mean(run["correct"] for run in runs)
+    elif generation:
         summary["valid_json_rate"] = mean(run["valid_json"] for run in runs)
         summary["pydantic_rate"] = mean(run["pydantic_valid"] for run in runs)
     else:
@@ -141,10 +180,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Сравнение режимов разбора алертов.")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--generation", action="store_true", help="сравнить Prompt-only и JSON Schema")
-    modes.add_argument("--retry-demo", action="store_true", help="показать повторы на заданных ответах")
+    modes.add_argument("--workflow-demo", action="store_true", help="проверить повторы в Sequential")
+    modes.add_argument("--testing", action="store_true", help="сравнить форматы с повторами")
+    modes.add_argument("--validator-tests", action="store_true", help="проверить модель на заданных ответах")
     args = parser.parse_args()
 
-    if args.retry_demo:
+    if args.workflow_demo:
         alert = "Владелец подтвердил вход через корпоративный VPN."
         correct = {
             "event_type": "expected_activity",
@@ -158,39 +199,107 @@ def main() -> None:
         wrong_json = json.dumps({**correct, "evidence_count": 2}, ensure_ascii=False)
         correct_json = json.dumps(correct, ensure_ascii=False)
 
-        print("Исправление после первого повтора", flush=True)
-        with patch("main.call_openrouter", side_effect=[wrong_json, correct_json]) as calls:
-            report = generate_valid_report(alert, output_format="json-schema")
-            print(f"Ответ принят после {calls.call_count} попыток.", flush=True)
-            print(report.model_dump_json(indent=2), flush=True)
+        facts = json.dumps({"evidence": [alert]}, ensure_ascii=False)
+        cases = [
+            ("Успех с первой попытки", [facts, correct_json], 0),
+            ("Исправление отчёта", [facts, wrong_json, correct_json], 0),
+            ("Лимит исчерпан", [facts, wrong_json, wrong_json, wrong_json], 1),
+        ]
+        for title, responses, expected_code in cases:
+            output = StringIO()
+            errors = StringIO()
+            with patch("main.call_openrouter", side_effect=responses) as calls:
+                with patch.object(sys, "argv", ["main.py", "--workflow", alert]):
+                    with redirect_stdout(output), redirect_stderr(errors):
+                        exit_code = assistant.main()
 
-        print("Ошибка сохраняется после двух повторов", flush=True)
-        with patch("main.call_openrouter", return_value=wrong_json) as calls:
-            try:
-                generate_valid_report(alert, output_format="prompt-only")
-            except RuntimeError as error:
-                print(f"Всего попыток: {calls.call_count}. {error}", flush=True)
+            assert exit_code == expected_code and calls.call_count == len(responses)
+            for call in calls.call_args_list[1:]:
+                assert call.args == (assistant.WORKFLOW_REPORT_PROMPT, facts)
+                assert call.kwargs["output_format"] == "json-schema"
+            for call in calls.call_args_list[2:]:
+                previous, reason = call.kwargs["correction"]
+                assert previous == wrong_json and "Число цитат" in reason
+
+            print(f"{title} - вызовов LLM: {calls.call_count}, отчётов: {int(bool(output.getvalue()))}")
+            if errors.getvalue():
+                print(errors.getvalue().strip())
+            if exit_code == 0:
+                assert json.loads(output.getvalue()) == correct
+                print(output.getvalue().strip())
             else:
-                raise AssertionError("Ожидалась ошибка валидации.")
+                assert not output.getvalue()
+                assert "за 3 попытки" in errors.getvalue()
+            print()
         return
 
+    validator_checks = []
+    if args.testing or args.validator_tests:
+        alert = "Для user01 выполнен успешный вход с нового для аккаунта IP."
+        report = {
+            "event_type": "suspicious_login",
+            "priority": "medium",
+            "evidence": [alert],
+            "next_check": "Уточнить у владельца, выполнял ли он вход.",
+            "evidence_count": 1,
+            "needs_review": True,
+            "analyst_note": None,
+        }
+        samples = [
+            ("wrong_type", {**report, "evidence_count": "1"}, "int_type"),
+            ("extra_field", {**report, "confidence": 0.9}, "extra_forbidden"),
+            ("wrong_count", {**report, "evidence_count": 2}, "value_error"),
+            ("wrong_priority", {**report, "priority": "high"}, None),
+            ("irrelevant_check", {**report, "next_check": "Проверить очередь печати."}, None),
+        ]
+        for case_id, sample, expected_error in samples:
+            actual_error = None
+            try:
+                AlertReport.model_validate_json(json.dumps(sample, ensure_ascii=False))
+            except ValidationError as error:
+                actual_error = error.errors()[0]["type"]
+            if actual_error != expected_error:
+                raise AssertionError(f"{case_id}: ожидалось {expected_error}, получено {actual_error}")
+            validator_checks.append({
+                "id": case_id,
+                "alert": alert,
+                "report": sample,
+                "expected_error": expected_error,
+                "actual_error": actual_error,
+            })
+            print(f"{case_id}: {actual_error or 'отчёт прошёл Pydantic'}", flush=True)
+        if args.validator_tests:
+            return
+
     _, model = load_settings()
-    started_at = datetime.now(timezone.utc).isoformat()
-    if args.generation:
+    if args.testing:
+        modes = {
+            "prompt_only": partial(generate_valid_report, output_format="prompt-only"),
+            "json_schema": partial(generate_valid_report, output_format="json-schema"),
+        }
+        cases = TEST_CASES
+        filename = "testing_results.json"
+    elif args.generation:
         modes = {
             "prompt_only": partial(generate_report, output_format="prompt-only"),
             "json_schema": partial(generate_report, output_format="json-schema"),
         }
+        cases = CASES
+        filename = "generation_results.json"
     else:
         modes = {"one_shot": analyze_alert, "workflow": analyze_workflow}
+        cases = CASES
+        filename = "results.json"
     records = []
 
-    for index, (case_id, alert, event_type, priority) in enumerate(CASES):
+    for index, (case_id, alert, event_type, priority) in enumerate(cases):
         if index:
             sleep(7 if args.generation else 12)
         order = list(modes) if index % 2 == 0 else list(reversed(modes))
         runs = {
-            mode: run_case(modes[mode], alert, event_type, priority, generation=args.generation)
+            mode: run_case(
+                modes[mode], alert, event_type, priority, generation=args.generation, retry=args.testing
+            )
             for mode in order
         }
         records.append({
@@ -199,14 +308,18 @@ def main() -> None:
             "expected": {"event_type": event_type, "priority": priority},
             "runs": runs,
         })
-        print(f"{index + 1}/{len(CASES)} {case_id}", flush=True)
+        print(f"{index + 1}/{len(cases)} {case_id}", flush=True)
 
     summary = {
-        mode: summarize([record["runs"][mode] for record in records], generation=args.generation)
+        mode: summarize(
+            [record["runs"][mode] for record in records], generation=args.generation, retry=args.testing
+        )
         for mode in modes
     }
-    report = {"model": model, "started_at": started_at, "summary": summary, "cases": records}
-    output = Path(__file__).with_name("generation_results.json" if args.generation else "results.json")
+    report = {"model": model, "summary": summary, "cases": records}
+    if args.testing:
+        report["validator_checks"] = validator_checks
+    output = Path(__file__).with_name(filename)
     output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(summary, ensure_ascii=False, indent=2))
 
