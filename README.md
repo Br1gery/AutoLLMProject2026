@@ -78,7 +78,7 @@ python -m venv .venv
 
 `lookup_file_hash.py` получает из VirusTotal число срабатываний и дату последнего анализа по SHA-256. `not_found` означает, что отчёт по хешу отсутствует.
 
-В `sample_data` лежат синтетические данные для првоерки python инструментов
+В `sample_data` лежат синтетические данные для проверки инструментов.
 
 Для VirusTotal в `.env` указывается ключ `VIRUSTOTAL_API_KEY`.
 
@@ -89,6 +89,23 @@ python -m venv .venv
 
 .\.venv\Scripts\python.exe lookup_file_hash.py (Get-FileHash sample_data\file_sample.txt -Algorithm SHA256).Hash
 ```
+
+## Tool Calling
+
+В режиме `--tools` OpenRouter получает JSON Schema аргументов трёх инструментов. Приложение проверяет аргументы, запускает нужный скрипт и возвращает модели его результат. Модель может запросить следующую проверку или дать итоговый ответ. За один запрос пользователя допускается до шести вызовов инструментов.
+
+Пути в запросах указываются относительно `sample_data`. Папку можно выбрать через `--data-dir`.
+
+```powershell
+.\.venv\Scripts\python.exe main.py --tools "Проверь заголовки mail_external_reply.eml. Корпоративный домен corp.example."
+.\.venv\Scripts\python.exe main.py --tools "Сравни login_unusual.json с history.json за 30 дней. Только если для устройства нет совпадений, проверь mail_external_reply.eml с корпоративным доменом corp.example."
+$sha256 = (Get-FileHash sample_data\file_sample.txt -Algorithm SHA256).Hash
+.\.venv\Scripts\python.exe main.py --tools "Проверь SHA-256 $sha256 в VirusTotal. Укажи, найден ли отчёт."
+```
+
+- Письмо. From содержит `corp.example`, Reply-To содержит `external.example`.
+- Две проверки. У устройства `ws-91` было 0 совпадений из 23 записей с указанным устройством. После этого модель запросила проверку письма.
+- VirusTotal. Для хеша тестового файла вернулся статус `not_found`.
 
 ## Сравнение способов генерации
 
