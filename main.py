@@ -1,17 +1,22 @@
 import argparse
+import asyncio
 import json
 import os
 import subprocess
 import sys
+from contextlib import AsyncExitStack
 from http.client import HTTPException
 from pathlib import Path
 from typing import Annotated, Literal, Optional
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
+from mcp import Client, MCPError, StdioServerParameters
+from mcp.types import TextContent
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 
+PROJECT_DIR = Path(__file__).resolve().parent
 EVENT_PRIORITIES = {
     "suspicious_login": ("medium", "high"),
     "failed_attempts": ("medium",),
@@ -252,6 +257,112 @@ def tool_file(data_dir: Path, name: str, extension: str) -> str:
     raise ValueError(f"Нужен файл {extension} в папке с данными.")
 
 
+def run_tool(name: str, values: dict, data_dir: Path) -> str:
+    if name not in TOOLS:
+        raise ValueError("Неизвестный инструмент.")
+    _, schema = TOOLS[name]
+    arguments = schema.model_validate(values)
+    if isinstance(arguments, LoginArguments):
+        options = [
+            "--days", str(arguments.days), "--",
+            tool_file(data_dir, arguments.login, ".json"),
+            tool_file(data_dir, arguments.history, ".json"),
+        ]
+    elif isinstance(arguments, EmailArguments):
+        options = ["--", tool_file(data_dir, arguments.eml, ".eml"), *arguments.domains]
+    else:
+        options = ["--", arguments.sha256]
+
+    process = subprocess.run(
+        [sys.executable, "-X", "utf8", str(PROJECT_DIR / f"{name}.py"), *options],
+        capture_output=True, encoding="utf-8", timeout=25,
+    )
+    if process.returncode:
+        raise ValueError(process.stderr.strip() or "Инструмент завершился с ошибкой.")
+    return process.stdout.strip()
+
+
+async def analyze_with_tools(alert: str, data_dir: Path, use_mcp: bool) -> str:
+    if not alert.strip():
+        raise ValueError("Текст запроса пуст.")
+    api_key, model = load_settings()
+    messages = [
+        {"role": "system", "content": TOOLS_PROMPT},
+        {"role": "user", "content": alert},
+    ]
+    async with AsyncExitStack() as stack:
+        client = None
+        label = "Инструмент"
+        if use_mcp:
+            server = StdioServerParameters(
+                command=sys.executable,
+                args=[str(PROJECT_DIR / "mcp_server.py"), str(data_dir)],
+                env={"VIRUSTOTAL_API_KEY": os.getenv("VIRUSTOTAL_API_KEY", "")},
+            )
+            client = await stack.enter_async_context(Client(server, read_timeout_seconds=30))
+            tools = [
+                {"name": tool.name, "description": tool.description, "parameters": tool.input_schema}
+                for tool in (await client.list_tools()).tools
+            ]
+            label = "MCP"
+        else:
+            tools = [
+                {"name": name, "description": description, "parameters": schema.model_json_schema()}
+                for name, (description, schema) in TOOLS.items()
+            ]
+
+        payload = {
+            "model": model,
+            "messages": messages,
+            "tools": [{"type": "function", "function": tool} for tool in tools],
+            "tool_choice": "auto",
+        }
+        remaining_calls = 6
+        while True:
+            choice = await asyncio.to_thread(request_completion, payload, api_key)
+            message = choice["message"]
+            calls = message.get("tool_calls") or []
+            finish_reason = choice.get("finish_reason")
+            if not calls:
+                answer = message.get("content")
+                if finish_reason == "stop" and isinstance(answer, str) and answer.strip():
+                    return answer
+                raise RuntimeError("Модель не вернула полный ответ.")
+            if finish_reason not in ("stop", "tool_calls") or not isinstance(calls, list):
+                raise RuntimeError("Модель вернула неполный запрос на вызов инструмента.")
+            if len(calls) > remaining_calls:
+                raise RuntimeError("Достигнут лимит вызовов инструментов.")
+            remaining_calls -= len(calls)
+            messages.append(message)
+
+            for call in calls:
+                try:
+                    call_id = call["id"]
+                    function = call["function"]
+                    name = function["name"]
+                    if not isinstance(call_id, str) or not call_id or not isinstance(name, str):
+                        raise ValueError
+                except (KeyError, TypeError, ValueError) as error:
+                    raise RuntimeError("Модель вернула некорректный вызов инструмента.") from error
+                status = label
+                try:
+                    values = json.loads(function.get("arguments") or "")
+                    if not isinstance(values, dict):
+                        raise ValueError("Аргументы инструмента должны быть JSON-объектом.")
+                    if client is None:
+                        result = await asyncio.to_thread(run_tool, name, values, data_dir)
+                    else:
+                        response = await client.call_tool(name, values)
+                        result = "\n".join(block.text for block in response.content if isinstance(block, TextContent))
+                        if response.is_error:
+                            raise ValueError(result)
+                except (ValueError, TypeError, OSError, subprocess.TimeoutExpired, MCPError) as error:
+                    result = json.dumps({"error": str(error)}, ensure_ascii=False)
+                    status = f"{label}, ошибка" if use_mcp else "Ошибка инструмента"
+                print(f"{status} - {name}", file=sys.stderr)
+                messages.append({"role": "tool", "tool_call_id": call_id, "content": result})
+
+
 def parse_object(content: str, fields: set[str]) -> dict:
     try:
         result = json.loads(content)
@@ -390,10 +501,11 @@ def main() -> int:
     modes.add_argument("--schema", action="store_true", help="показать JSON Schema отчёта")
     modes.add_argument("--format", choices=("prompt-only", "json-schema"), help="формат генерации отчёта")
     modes.add_argument("--tools", action="store_true", help="проверки через Tool Calling")
-    parser.add_argument("--data-dir", type=Path, help="папка с входными файлами для --tools")
+    modes.add_argument("--mcp", action="store_true", help="проверки через MCP")
+    parser.add_argument("--data-dir", type=Path, help="папка с входными файлами для --tools и --mcp")
     args = parser.parse_args()
-    if args.data_dir is not None and not args.tools:
-        parser.error("--data-dir используется с --tools.")
+    if args.data_dir is not None and not (args.tools or args.mcp):
+        parser.error("--data-dir используется с --tools или --mcp.")
     if args.schema:
         print(json.dumps(AlertReport.model_json_schema(), ensure_ascii=False, indent=2))
         return 0
@@ -401,95 +513,17 @@ def main() -> int:
         parser.error("Укажи текст алерта.")
 
     try:
-        if args.tools:
-            if not args.alert.strip():
-                raise ValueError("Текст запроса пуст.")
-            api_key, model = load_settings()
-            project_dir = Path(__file__).resolve().parent
-            data_dir = (args.data_dir or project_dir / "sample_data").resolve()
-            payload = {
-                "model": model,
-                "messages": [
-                    {"role": "system", "content": TOOLS_PROMPT},
-                    {"role": "user", "content": args.alert},
-                ],
-                "tools": [
-                    {
-                        "type": "function",
-                        "function": {
-                            "name": name,
-                            "description": description,
-                            "parameters": arguments.model_json_schema(),
-                        },
-                    }
-                    for name, (description, arguments) in TOOLS.items()
-                ],
-                "tool_choice": "auto",
-            }
-            messages = payload["messages"]
-            remaining_calls = 6
-            while True:
-                choice = request_completion(payload, api_key)
-                message = choice["message"]
-                calls = message.get("tool_calls") or []
-                finish_reason = choice.get("finish_reason")
-                if not calls:
-                    answer = message.get("content")
-                    if finish_reason == "stop" and isinstance(answer, str) and answer.strip():
-                        print(answer)
-                        return 0
-                    raise RuntimeError("Модель не вернула полный ответ.")
-                if finish_reason not in ("stop", "tool_calls") or not isinstance(calls, list):
-                    raise RuntimeError("Модель вернула неполный запрос на вызов инструмента.")
-                if len(calls) > remaining_calls:
-                    raise RuntimeError("Достигнут лимит вызовов инструментов.")
-                remaining_calls -= len(calls)
-                messages.append(message)
-                for call in calls:
-                    try:
-                        call_id = call["id"]
-                        function = call["function"]
-                        name = function["name"]
-                        if not isinstance(call_id, str) or not call_id or not isinstance(name, str):
-                            raise ValueError
-                    except (KeyError, TypeError, ValueError) as error:
-                        raise RuntimeError("Модель вернула некорректный вызов инструмента.") from error
-                    status = "Инструмент"
-                    try:
-                        if name not in TOOLS:
-                            raise ValueError("Неизвестный инструмент.")
-                        _, schema = TOOLS[name]
-                        arguments = schema.model_validate_json(function.get("arguments"))
-                        if isinstance(arguments, LoginArguments):
-                            options = [
-                                "--days", str(arguments.days), "--",
-                                tool_file(data_dir, arguments.login, ".json"),
-                                tool_file(data_dir, arguments.history, ".json"),
-                            ]
-                        elif isinstance(arguments, EmailArguments):
-                            options = ["--", tool_file(data_dir, arguments.eml, ".eml"), *arguments.domains]
-                        else:
-                            options = ["--", arguments.sha256]
-
-                        process = subprocess.run(
-                            [sys.executable, "-X", "utf8", str(project_dir / f"{name}.py"), *options],
-                            capture_output=True, encoding="utf-8", timeout=25,
-                        )
-                        if process.returncode:
-                            raise ValueError(process.stderr.strip() or "Инструмент завершился с ошибкой.")
-                        result = process.stdout.strip()
-                    except (ValueError, OSError, subprocess.TimeoutExpired) as error:
-                        status = "Ошибка инструмента"
-                        result = json.dumps({"error": str(error)}, ensure_ascii=False)
-                    print(f"{status} - {name}", file=sys.stderr)
-                    messages.append({"role": "tool", "tool_call_id": call_id, "content": result})
+        if args.tools or args.mcp:
+            data_dir = (args.data_dir or PROJECT_DIR / "sample_data").resolve()
+            print(asyncio.run(analyze_with_tools(args.alert, data_dir, args.mcp)))
+            return 0
         if args.format:
             report = generate_valid_report(args.alert, output_format=args.format)
             result = report.model_dump()
         else:
             analyze = analyze_workflow if args.workflow else analyze_alert
             result = analyze(args.alert)
-    except (ValueError, RuntimeError, OSError) as error:
+    except (ValueError, RuntimeError, OSError, MCPError) as error:
         print(f"Ошибка: {error}", file=sys.stderr)
         return 1
     print(json.dumps(result, ensure_ascii=False, indent=2))

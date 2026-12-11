@@ -107,6 +107,23 @@ $sha256 = (Get-FileHash sample_data\file_sample.txt -Algorithm SHA256).Hash
 - Две проверки. У устройства `ws-91` было 0 совпадений из 23 записей с указанным устройством. После этого модель запросила проверку письма.
 - VirusTotal. Для хеша тестового файла вернулся статус `not_found`.
 
+## MCP
+
+`mcp_server.py` публикует все три инструмента через MCP Python SDK. В режиме `--mcp` клиент запускает сервер через stdio, получает имена и схемы через `list_tools()` и передаёт их модели. Запрошенные моделью инструменты выполняются на сервере через `call_tool()`. Результаты клиент возвращает модели для следующего шага.
+
+```powershell
+.\.venv\Scripts\python.exe main.py --mcp "Сравни вход из login_unusual.json с history.json за 30 дней. Укажи, есть ли отклонения по устройству, сети и часу входа. Приведи число совпадений по каждому признаку."
+```
+
+Модель вызвала `compare_login_history` и отметила три отклонения. Устройство `ws-91` и сеть `guest` дали по 0 совпадений среди 23 записей, где указаны эти поля. Час входа дал 0 совпадений среди всех 26 записей аккаунта.
+
+```powershell
+.\.venv\Scripts\python.exe main.py --mcp "Сравни login_unusual.json с history.json за 30 дней. Только если для устройства нет совпадений, проверь mail_external_reply.eml с корпоративным доменом corp.example."
+$sha256 = (Get-FileHash sample_data\file_sample.txt -Algorithm SHA256).Hash
+.\.venv\Scripts\python.exe main.py --mcp "Проверь SHA-256 $sha256 в VirusTotal. Укажи, найден ли отчёт."
+```
+
+
 ## Сравнение способов генерации
 
 
