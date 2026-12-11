@@ -54,6 +54,12 @@ Sequential  Алерт -> LLM (цитаты) -> проверка цитат -> L
 
 ## Запуск
 
+Рядом с `main.py` необходим файл `.env`, в котором указывается ключ и модель
+
+```dotenv
+OPENROUTER_API_KEY=
+OPENROUTER_MODEL=nvidia/nemotron-3.5-super-vl:free
+```
 
 ```powershell
 python -m venv .venv
