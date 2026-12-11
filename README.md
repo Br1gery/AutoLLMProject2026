@@ -70,6 +70,26 @@ python -m venv .venv
 
 Команда без флага запускает One-shot, с флагом `--workflow` запускается Sequential. Скрипт проверяет структуру JSON, соответствие приоритета типу события и наличие цитат в исходном алерте. При ошибке печатает сообщение и завершает работу с кодом 1. В Sequential в сообщении указан этап ошибки.
 
+## Инструменты ИБ
+
+`compare_login_history.py` сравнивает устройство, сеть и час входа с историей аккаунта за 30 дней.
+
+`check_email_headers.py` сравнивает домены из `From` и `Reply-To` и отмечает домены вне корпоративного списка.
+
+`lookup_file_hash.py` получает из VirusTotal число срабатываний и дату последнего анализа по SHA-256. `not_found` означает, что отчёт по хешу отсутствует.
+
+В `sample_data` лежат синтетические данные для првоерки python инструментов
+
+Для VirusTotal в `.env` указывается ключ `VIRUSTOTAL_API_KEY`.
+
+```powershell
+.\.venv\Scripts\python.exe compare_login_history.py sample_data\login.json sample_data\history.json
+
+.\.venv\Scripts\python.exe check_email_headers.py sample_data\mail_external_reply.eml corp.example
+
+.\.venv\Scripts\python.exe lookup_file_hash.py (Get-FileHash sample_data\file_sample.txt -Algorithm SHA256).Hash
+```
+
 ## Сравнение способов генерации
 
 

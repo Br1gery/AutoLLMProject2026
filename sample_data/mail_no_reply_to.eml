@@ -1,0 +1,9 @@
+From: Facilities <facilities@corp.example>
+To: User 02 <user02@corp.example>
+Date: Thu, 10 Dec 2026 11:40:00 +0500
+Message-ID: <notice-03@corp.example>
+Subject: Room booking update
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+The room for the team meeting has changed to room 204.

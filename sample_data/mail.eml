@@ -1,0 +1,11 @@
+From: IT Service <service@corp.example>
+To: User 01 <user01@corp.example>
+Reply-To: IT Helpdesk <helpdesk@corp.example>
+Date: Thu, 10 Dec 2026 09:15:00 +0500
+Message-ID: <notice-01@corp.example>
+Subject: Scheduled service maintenance
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+The internal ticket portal will be unavailable from 18:00 to 18:30.
+The helpdesk can answer questions about scheduled maintenance.
