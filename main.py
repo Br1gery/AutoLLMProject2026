@@ -2,7 +2,6 @@ import argparse
 import asyncio
 import json
 import os
-import subprocess
 import sys
 from contextlib import AsyncExitStack
 from http.client import HTTPException
@@ -14,6 +13,10 @@ from urllib.request import Request, urlopen
 from mcp import Client, MCPError, StdioServerParameters
 from mcp.types import TextContent
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from check_email_headers import check_email_headers
+from compare_login_history import compare_login_history
+from lookup_file_hash import lookup_file_hash
 
 
 PROJECT_DIR = Path(__file__).resolve().parent
@@ -128,7 +131,9 @@ class LoginArguments(ToolArguments):
 
 class EmailArguments(ToolArguments):
     eml: str = Field(description="Имя EML-файла с письмом")
-    domains: list[str] = Field(min_length=1, description="Список корпоративных доменов")
+    domains: list[Annotated[str, Field(pattern=r"^[^\s@/]+$")]] = Field(
+        min_length=1, description="Список корпоративных доменов"
+    )
 
 
 class HashArguments(ToolArguments):
@@ -248,41 +253,42 @@ def call_openrouter(
     return content
 
 
-def tool_file(data_dir: Path, name: str, extension: str) -> str:
-    if Path(name).anchor:
+def tool_file(data_dir: Path, name: str, extension: str) -> Path:
+    if Path(name).anchor or ":" in name or ".." in Path(name).parts:
         raise ValueError("Укажи путь относительно папки с данными.")
     path = (data_dir / name).resolve()
-    if path.is_relative_to(data_dir) and path.suffix.lower() == extension and path.is_file():
-        return str(path)
-    raise ValueError(f"Нужен файл {extension} в папке с данными.")
+    if not path.is_relative_to(data_dir) or path.suffix.lower() != extension or not path.is_file():
+        raise ValueError(f"Нужен файл {extension} в папке с данными.")
+    if path.stat().st_size > 10 * 1024 * 1024:
+        raise ValueError("Размер файла превышает 10 МБ.")
+    return path
 
 
 def run_tool(name: str, values: dict, data_dir: Path) -> str:
     if name not in TOOLS:
         raise ValueError("Неизвестный инструмент.")
     _, schema = TOOLS[name]
-    arguments = schema.model_validate(values)
-    if isinstance(arguments, LoginArguments):
-        options = [
-            "--days", str(arguments.days), "--",
-            tool_file(data_dir, arguments.login, ".json"),
-            tool_file(data_dir, arguments.history, ".json"),
-        ]
-    elif isinstance(arguments, EmailArguments):
-        options = ["--", tool_file(data_dir, arguments.eml, ".eml"), *arguments.domains]
-    else:
-        options = ["--", arguments.sha256]
-
-    process = subprocess.run(
-        [sys.executable, "-X", "utf8", str(PROJECT_DIR / f"{name}.py"), *options],
-        capture_output=True, encoding="utf-8", timeout=25,
-    )
-    if process.returncode:
-        raise ValueError(process.stderr.strip() or "Инструмент завершился с ошибкой.")
-    return process.stdout.strip()
+    try:
+        args = schema.model_validate(values)
+        if isinstance(args, LoginArguments):
+            login = tool_file(data_dir, args.login, ".json")
+            history = tool_file(data_dir, args.history, ".json")
+            result = compare_login_history(login, history, args.days)
+        elif isinstance(args, EmailArguments):
+            result = check_email_headers(tool_file(data_dir, args.eml, ".eml"), args.domains)
+        else:
+            result = lookup_file_hash(args.sha256)
+    except ValidationError as error:
+        field = error.errors(include_input=False)[0]["loc"][0]
+        raise ValueError(f"Некорректный аргумент - {field}.") from error
+    except (OSError, RecursionError, UnicodeError, OverflowError) as error:
+        raise ValueError("Не удалось прочитать данные инструмента.") from error
+    return json.dumps(result, ensure_ascii=False)
 
 
-async def analyze_with_tools(alert: str, data_dir: Path, use_mcp: bool) -> str:
+async def analyze_with_tools(
+    alert: str, data_dir: Path, use_mcp: bool, calls_log: Optional[list[dict]] = None
+) -> str:
     if not alert.strip():
         raise ValueError("Текст запроса пуст.")
     api_key, model = load_settings()
@@ -356,10 +362,13 @@ async def analyze_with_tools(alert: str, data_dir: Path, use_mcp: bool) -> str:
                         result = "\n".join(block.text for block in response.content if isinstance(block, TextContent))
                         if response.is_error:
                             raise ValueError(result)
-                except (ValueError, TypeError, OSError, subprocess.TimeoutExpired, MCPError) as error:
+                except (ValueError, TypeError, OSError, RecursionError, MCPError) as error:
                     result = json.dumps({"error": str(error)}, ensure_ascii=False)
                     status = f"{label}, ошибка" if use_mcp else "Ошибка инструмента"
-                print(f"{status} - {name}", file=sys.stderr)
+                if calls_log is None:
+                    print(f"{status} - {name}", file=sys.stderr)
+                else:
+                    calls_log.append({"name": name, "arguments": function.get("arguments"), "result": result})
                 messages.append({"role": "tool", "tool_call_id": call_id, "content": result})
 
 

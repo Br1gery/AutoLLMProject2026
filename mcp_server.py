@@ -1,6 +1,5 @@
 import argparse
 import asyncio
-import subprocess
 from pathlib import Path
 
 from mcp.server import Server
@@ -21,7 +20,7 @@ async def main(data_dir: Path) -> None:
     async def call_tool(ctx, params) -> CallToolResult:
         try:
             result = await asyncio.to_thread(run_tool, params.name, params.arguments or {}, data_dir)
-        except (ValueError, OSError, subprocess.TimeoutExpired) as error:
+        except ValueError as error:
             return CallToolResult(content=[TextContent(type="text", text=str(error))], is_error=True)
         return CallToolResult(content=[TextContent(type="text", text=result)])
 

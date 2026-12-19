@@ -1,8 +1,10 @@
 import argparse
+import asyncio
 import json
 import sys
 from contextlib import redirect_stderr, redirect_stdout
 from functools import partial
+from hashlib import sha256
 from io import StringIO
 from pathlib import Path
 from statistics import mean
@@ -25,165 +27,143 @@ from main import (
 CASES = [
     (
         "login_new_ip",
-        "Для user01 зафиксировано 5 неудачных попыток входа. "
-        "Затем выполнен успешный вход в тот же аккаунт с нового IP.",
+        "Для user01 зафиксировано 5 неудачных попыток входа. Затем выполнен успешный вход в тот же "
+        "аккаунт с нового IP.",
         "suspicious_login", "medium",
     ),
     (
         "login_denied",
-        "В 02:10 выполнен успешный вход в user02. Владелец аккаунта сообщил, "
-        "что в это время не входил в аккаунт.",
+        "В 02:10 выполнен успешный вход в user02. Владелец аккаунта сообщил, что в это время не "
+        "входил в аккаунт.",
         "suspicious_login", "high",
     ),
     (
         "login_failures",
-        "Для user03 зарегистрировано 7 неудачных попыток входа за 5 минут. "
-        "Успешных входов в журнале нет.",
+        "Для user03 зарегистрировано 7 неудачных попыток входа за 5 минут. Успешных входов в "
+        "журнале нет.",
         "failed_attempts", "medium",
     ),
     (
         "login_vpn",
-        "Для user04 отмечено 6 неудачных попыток входа, затем успешный вход с нового IP. "
-        "Владелец подтвердил, что сам вошёл через корпоративный VPN после ошибок в пароле.",
+        "Для user04 отмечено 6 неудачных попыток входа, затем успешный вход с нового IP. Владелец "
+        "подтвердил, что сам вошёл через корпоративный VPN после ошибок в пароле.",
         "expected_activity", "low",
     ),
     (
         "phishing_email",
-        "Письмо выдаёт себя за службу поддержки и просит ввести корпоративный пароль "
-        "на сайте helpdesk.example.invalid. Получатель переслал письмо и сообщил, что не вводил пароль.",
+        "Письмо выдаёт себя за службу поддержки и просит ввести корпоративный пароль на сайте "
+        "helpdesk.example.invalid. Получатель переслал письмо и сообщил, что не вводил пароль.",
         "phishing", "medium",
     ),
     (
         "phishing_password",
-        "Письмо от имени ИТ-службы направило сотрудника на поддельную страницу входа. "
-        "Сотрудник подтвердил, что ввёл на ней корпоративный пароль.",
+        "Письмо от имени ИТ-службы направило сотрудника на поддельную страницу входа. Сотрудник "
+        "подтвердил, что ввёл на ней корпоративный пароль.",
         "phishing", "high",
     ),
     (
         "phishing_drill",
-        "Письмо имитирует запрос пароля от ИТ-службы. Сотрудник открыл страницу из письма. "
-        "Команда ИБ подтвердила согласованную учебную рассылку. Страница не принимала пароли.",
+        "Письмо имитирует запрос пароля от ИТ-службы. Сотрудник открыл страницу из письма. Команда "
+        "ИБ подтвердила согласованную учебную рассылку. Страница не принимала пароли.",
         "expected_activity", "low",
     ),
     (
         "malware_blocked",
-        "Антивирус подтвердил, что файл invoice.exe вредоносный. Файл помещён в карантин, "
-        "запуск заблокирован.",
+        "Антивирус подтвердил, что файл invoice.exe вредоносный. Файл помещён в карантин, запуск "
+        "заблокирован.",
         "malware", "medium",
     ),
     (
         "malware_executed",
-        "Антивирус подтвердил вредоносность файла update.exe на ws-07. "
-        "Журнал процессов подтверждает, что этот файл запустился до обнаружения.",
+        "Антивирус подтвердил вредоносность файла update.exe на ws-07. Журнал процессов "
+        "подтверждает, что этот файл запустился до обнаружения.",
         "malware", "high",
     ),
     (
         "malware_unknown",
-        "Система мониторинга отметила необычное имя файла report.exe. "
-        "В приложенном отчёте отсутствуют вердикт антивируса и сведения о запуске.",
+        "Система мониторинга отметила необычное имя файла report.exe. В приложенном отчёте "
+        "отсутствуют вердикт антивируса и сведения о запуске.",
         "insufficient_data", "unknown",
     ),
 ]
-
 TEST_CASES = CASES + [
     (
         "login_below_threshold",
-        "Журнал содержит две неудачные попытки входа в user05. "
-        "Данных об успешном входе и подтверждения от владельца нет.",
+        "Журнал содержит две неудачные попытки входа в user05. Данных об успешном входе и "
+        "подтверждения от владельца нет.",
         "insufficient_data", "unknown",
     ),
     (
         "malware_two_files",
-        "На ws-08 антивирус поместил вредоносный файл invoice.exe в карантин до запуска. "
-        "Журнал процессов содержит запуск другого файла, editor.exe.",
+        "На ws-08 антивирус поместил вредоносный файл invoice.exe в карантин до запуска. Журнал "
+        "процессов содержит запуск другого файла, editor.exe.",
         "malware", "medium",
     ),
 ]
 
 
-def run_case(analyze, alert: str, event_type: str, priority: str, *,
-             generation: bool = False, retry: bool = False) -> dict:
-    request_tokens = []
-    attempts = []
-    result = None
-    error = None
-    raw_response = None
-    valid_json = False
-    started = perf_counter()
-    try:
-        if retry:
-            report = analyze(alert, request_tokens=request_tokens, attempts=attempts)
-            result = report.model_dump()
-        elif generation:
-            response = analyze(alert, request_tokens=request_tokens)
-            raw_response = response
-            data = json.loads(raw_response)
-            valid_json = True
-            result = AlertReport.model_validate(data).model_dump()
-        else:
-            result = analyze(alert, request_tokens=request_tokens)
-    except (ValueError, RuntimeError, OSError) as exc:
-        error = str(exc)
-    elapsed = perf_counter() - started
-    run = {
-        "result": result,
-        "error": error,
-        "correct": (
-            result is not None
-            and result["event_type"] == event_type
-            and result["priority"] == priority
-        ),
-        "seconds": round(elapsed, 4),
-        "calls": len(request_tokens),
-        "tokens": None if None in request_tokens else sum(request_tokens),
-        "tokens_by_call": request_tokens,
-    }
-    if retry:
-        run["attempts"] = attempts
-        run["retries"] = max(0, len(request_tokens) - 1)
-    elif generation:
-        run["raw_response"] = raw_response
-        run["valid_json"] = valid_json
-        run["pydantic_valid"] = result is not None
-    return run
-
-
-def summarize(runs: list[dict], *, generation: bool = False, retry: bool = False) -> dict:
-    tokens = [run["tokens"] for run in runs if run["tokens"] is not None]
-    summary = {
-        "mean_seconds": round(mean(run["seconds"] for run in runs), 3),
-        "mean_calls": mean(run["calls"] for run in runs),
-        "mean_tokens": round(mean(tokens), 1) if tokens else None,
-        "token_samples": len(tokens),
-    }
-    if retry:
-        for field in ("valid_json", "pydantic_valid"):
-            summary[f"first_{field}_rate"] = mean(
-                bool(run["attempts"] and run["attempts"][0][field]) for run in runs
-            )
-            summary[f"final_{field}_rate"] = mean(
-                bool(run["attempts"] and run["attempts"][-1][field]) for run in runs
-            )
-        summary["total_retries"] = sum(run["retries"] for run in runs)
-        summary["total_tokens"] = sum(tokens) if len(tokens) == len(runs) else None
-        summary["accuracy"] = mean(run["correct"] for run in runs)
-    elif generation:
-        summary["valid_json_rate"] = mean(run["valid_json"] for run in runs)
-        summary["pydantic_rate"] = mean(run["pydantic_valid"] for run in runs)
-    else:
-        summary["success_rate"] = mean(run["result"] is not None for run in runs)
-        summary["accuracy"] = mean(run["correct"] for run in runs)
-    return summary
-
-
-def main() -> None:
+if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Сравнение режимов разбора алертов.")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--generation", action="store_true", help="сравнить Prompt-only и JSON Schema")
     modes.add_argument("--workflow-demo", action="store_true", help="проверить повторы в Sequential")
     modes.add_argument("--testing", action="store_true", help="сравнить форматы с повторами")
     modes.add_argument("--validator-tests", action="store_true", help="проверить модель на заданных ответах")
+    modes.add_argument("--tool-tests", action="store_true", help="проверить ошибки инструментов")
+    modes.add_argument("--compare-tools", action="store_true", help="сравнить прямые вызовы и MCP")
     args = parser.parse_args()
+
+    if args.compare_tools:
+        data_dir = assistant.PROJECT_DIR / "sample_data"
+        file_hash = sha256((data_dir / "file_sample.txt").read_bytes()).hexdigest()
+        queries = [
+            "Сравни login.json с history.json за 30 дней. Сколько раз встречались устройство и сеть?",
+            "Проверь From и Reply-To в mail_no_reply_to.eml. Корпоративный домен corp.example.",
+            f"Проверь SHA-256 {file_hash} в VirusTotal. Есть ли отчёт?",
+            "Сравни login_unusual.json с history.json за 30 дней. Только если устройство не встречалось, "
+            "проверь mail_external_reply.eml. Корпоративный домен corp.example.",
+            "Проверь mail_external_reply.eml для домена corp.example. Только если Reply-To внешний, "
+            "сравни login_no_history.json с history.json за 30 дней. Достаточно ли истории для вывода?",
+        ]
+        _, model = load_settings()
+        print(model, flush=True)
+        for index, query in enumerate(queries):
+            print(query, flush=True)
+            order = (False, True) if index % 2 == 0 else (True, False)
+            for use_mcp in order:
+                calls = []
+                started = perf_counter()
+                try:
+                    answer = asyncio.run(assistant.analyze_with_tools(query, data_dir, use_mcp, calls))
+                except (ValueError, RuntimeError, OSError, assistant.MCPError) as error:
+                    answer = f"Ошибка - {error}"
+                elapsed = perf_counter() - started
+                mode = "MCP" if use_mcp else "Tool Calling"
+                print(f"{mode} - {elapsed:.3f} с, вызовов - {len(calls)}")
+                for call in calls:
+                    print(call["name"], call["arguments"], call["result"])
+                print(answer, flush=True)
+        sys.exit(0)
+
+    if args.tool_tests:
+        data_dir = assistant.PROJECT_DIR / "sample_data"
+        checks = [
+            ("lookup_file_hash", {"sha256": "abc"}, "Некорректный аргумент - sha256"),
+            ("compare_login_history", {"login": "../testing_results.json", "history": "history.json"},
+             "Укажи путь относительно папки с данными"),
+            ("check_email_headers", {"eml": "missing.eml", "domains": ["corp.example"]},
+             "Нужен файл .eml в папке с данными"),
+        ]
+        for name, values, expected in checks:
+            try:
+                assistant.run_tool(name, values, data_dir)
+            except ValueError as error:
+                if expected not in str(error):
+                    raise
+                print(f"{name} - {error}")
+            else:
+                raise AssertionError(f"{name} принял некорректный запрос.")
+        sys.exit(0)
 
     if args.workflow_demo:
         alert = "Владелец подтвердил вход через корпоративный VPN."
@@ -231,7 +211,7 @@ def main() -> None:
                 assert not output.getvalue()
                 assert "за 3 попытки" in errors.getvalue()
             print()
-        return
+        sys.exit(0)
 
     validator_checks = []
     if args.testing or args.validator_tests:
@@ -269,7 +249,7 @@ def main() -> None:
             })
             print(f"{case_id}: {actual_error or 'отчёт прошёл Pydantic'}", flush=True)
         if args.validator_tests:
-            return
+            sys.exit(0)
 
     _, model = load_settings()
     if args.testing:
@@ -296,12 +276,51 @@ def main() -> None:
         if index:
             sleep(7 if args.generation else 12)
         order = list(modes) if index % 2 == 0 else list(reversed(modes))
-        runs = {
-            mode: run_case(
-                modes[mode], alert, event_type, priority, generation=args.generation, retry=args.testing
-            )
-            for mode in order
-        }
+        runs = {}
+        for mode in order:
+            request_tokens = []
+            attempts = []
+            result = None
+            error = None
+            raw_response = None
+            valid_json = False
+            started = perf_counter()
+            try:
+                if args.testing:
+                    report = modes[mode](alert, request_tokens=request_tokens, attempts=attempts)
+                    result = report.model_dump()
+                elif args.generation:
+                    raw_response = modes[mode](alert, request_tokens=request_tokens)
+                    data = json.loads(raw_response)
+                    valid_json = True
+                    result = AlertReport.model_validate(data).model_dump()
+                else:
+                    result = modes[mode](alert, request_tokens=request_tokens)
+            except (ValueError, RuntimeError, OSError) as exc:
+                error = str(exc)
+            elapsed = perf_counter() - started
+            run = {
+                "result": result,
+                "error": error,
+                "correct": (
+                    result is not None
+                    and result["event_type"] == event_type
+                    and result["priority"] == priority
+                ),
+                "seconds": round(elapsed, 4),
+                "calls": len(request_tokens),
+                "tokens": None if None in request_tokens else sum(request_tokens),
+                "tokens_by_call": request_tokens,
+            }
+            if args.testing:
+                run["attempts"] = attempts
+                run["retries"] = max(0, len(request_tokens) - 1)
+            elif args.generation:
+                run["raw_response"] = raw_response
+                run["valid_json"] = valid_json
+                run["pydantic_valid"] = result is not None
+            runs[mode] = run
+
         records.append({
             "id": case_id,
             "alert": alert,
@@ -310,19 +329,38 @@ def main() -> None:
         })
         print(f"{index + 1}/{len(cases)} {case_id}", flush=True)
 
-    summary = {
-        mode: summarize(
-            [record["runs"][mode] for record in records], generation=args.generation, retry=args.testing
-        )
-        for mode in modes
-    }
+    summary = {}
+    for mode in modes:
+        runs = [record["runs"][mode] for record in records]
+        tokens = [run["tokens"] for run in runs if run["tokens"] is not None]
+        metrics = {
+            "mean_seconds": round(mean(run["seconds"] for run in runs), 3),
+            "mean_calls": mean(run["calls"] for run in runs),
+            "mean_tokens": round(mean(tokens), 1) if tokens else None,
+            "token_samples": len(tokens),
+        }
+        if args.testing:
+            for field in ("valid_json", "pydantic_valid"):
+                metrics[f"first_{field}_rate"] = mean(
+                    bool(run["attempts"] and run["attempts"][0][field]) for run in runs
+                )
+                metrics[f"final_{field}_rate"] = mean(
+                    bool(run["attempts"] and run["attempts"][-1][field]) for run in runs
+                )
+            metrics["total_retries"] = sum(run["retries"] for run in runs)
+            metrics["total_tokens"] = sum(tokens) if len(tokens) == len(runs) else None
+            metrics["accuracy"] = mean(run["correct"] for run in runs)
+        elif args.generation:
+            metrics["valid_json_rate"] = mean(run["valid_json"] for run in runs)
+            metrics["pydantic_rate"] = mean(run["pydantic_valid"] for run in runs)
+        else:
+            metrics["success_rate"] = mean(run["result"] is not None for run in runs)
+            metrics["accuracy"] = mean(run["correct"] for run in runs)
+        summary[mode] = metrics
+
     report = {"model": model, "summary": summary, "cases": records}
     if args.testing:
         report["validator_checks"] = validator_checks
     output = Path(__file__).with_name(filename)
     output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(summary, ensure_ascii=False, indent=2))
-
-
-if __name__ == "__main__":
-    main()

@@ -5,21 +5,13 @@ from email.parser import BytesHeaderParser
 from pathlib import Path
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Проверка доменов в заголовках письма.")
-    parser.add_argument("eml", help="путь к файлу .eml")
-    parser.add_argument("domains", nargs="+", help="корпоративные домены")
-    args = parser.parse_args()
-
-    trusted = {domain.strip().lower().rstrip(".") for domain in args.domains if domain.strip()}
+def check_email_headers(eml: Path, corporate_domains: list[str]) -> dict:
+    trusted = {domain.strip().lower().rstrip(".") for domain in corporate_domains if domain.strip()}
     if not trusted or "" in trusted:
-        parser.exit(1, "Ошибка - Укажи корпоративные домены.\n")
+        raise ValueError("Укажи корпоративные домены.")
 
-    try:
-        with Path(args.eml).open("rb") as file:
-            message = BytesHeaderParser(policy=policy.default).parse(file)
-    except (OSError, ValueError) as error:
-        parser.exit(1, f"Ошибка - {error}\n")
+    with eml.open("rb") as file:
+        message = BytesHeaderParser(policy=policy.default).parse(file)
 
     domains = {}
     headers_with_errors = []
@@ -44,7 +36,7 @@ if __name__ == "__main__":
 
     from_domains = domains["From"]
     reply_to_domains = domains["Reply-To"]
-    result = {
+    return {
         "from_domains": sorted(from_domains),
         "reply_to_domains": sorted(reply_to_domains),
         "from_external_domains": sorted(from_domains - trusted),
@@ -55,4 +47,16 @@ if __name__ == "__main__":
         ),
         "headers_with_errors": headers_with_errors,
     }
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Проверка доменов в заголовках письма.")
+    parser.add_argument("eml", help="путь к файлу .eml")
+    parser.add_argument("domains", nargs="+", help="корпоративные домены")
+    args = parser.parse_args()
+
+    try:
+        result = check_email_headers(Path(args.eml), args.domains)
+    except (OSError, ValueError) as error:
+        parser.exit(1, f"Ошибка - {error}\n")
     print(json.dumps(result, ensure_ascii=False, indent=2))
