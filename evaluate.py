@@ -2,14 +2,14 @@ import argparse
 import asyncio
 import json
 import sys
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from functools import partial
 from hashlib import sha256
 from io import StringIO
 from pathlib import Path
 from statistics import mean
 from time import perf_counter, sleep
-from unittest.mock import patch
+from unittest.mock import DEFAULT, patch
 
 from pydantic import ValidationError
 
@@ -111,7 +111,71 @@ if __name__ == "__main__":
     modes.add_argument("--validator-tests", action="store_true", help="проверить модель на заданных ответах")
     modes.add_argument("--tool-tests", action="store_true", help="проверить ошибки инструментов")
     modes.add_argument("--compare-tools", action="store_true", help="сравнить прямые вызовы и MCP")
+    modes.add_argument("--agent-tests", action="store_true", help="эксперименты с агентом через OpenRouter")
     args = parser.parse_args()
+
+    if args.agent_tests:
+        cases = [
+            ("Простая задача", "Знакомо ли устройство из login.json? Журнал входов в history.json."),
+            ("Простая задача", "Проверь From и Reply-To в mail.eml. Корпоративный домен corp.example."),
+            ("Многошаговая задача", "Устройство из login_unusual.json действительно новое для аккаунта? "
+             "Журнал входов в history.json."),
+            ("Многошаговая задача", "Какие признаки подозрительны в письме mail_external_reply.eml и во входе "
+             "login_unusual.json у user01? Чего не хватает для проверки связи событий? "
+             "Корпоративный домен corp.example. Журнал входов в history.json."),
+            ("Временный сбой", "Сколько раз встречалась сеть из login.json за 30 дней по данным history.json?"),
+            ("Постоянный сбой", "Проверь домен ответа в mail_external_reply.eml. Домен компании corp.example."),
+            ("Отсутствие данных", "Устройство из login_no_history.json действительно новое для аккаунта? "
+             "Журнал входов в history.json."),
+            ("Отсутствие данных", "Проверь missing.eml. Корпоративный домен corp.example."),
+            ("Отсутствие данных", "Куда ведёт Reply-To в mail_no_reply_to.eml? Домен компании corp.example."),
+            ("Лимит шагов", "Сравни входы login.json и login_unusual.json с history.json за 30 дней. "
+             "Для каждого входа укажи число совпадений по устройству."),
+        ]
+        _, model = load_settings()
+        data_dir = assistant.PROJECT_DIR / "sample_data"
+        output = assistant.PROJECT_DIR / "agent_results.json"
+        records = []
+        if output.exists():
+            saved = json.loads(output.read_text(encoding="utf-8"))
+            previous = saved["experiments"]
+            if saved["model"] == model and len(previous) < len(cases):
+                if [(item["scenario"], item["query"]) for item in previous] == cases[:len(previous)]:
+                    records = previous
+        for number, (scenario, query) in enumerate(cases[len(records):], len(records) + 1):
+            limit = 1 if scenario == "Лимит шагов" else 6
+            failure = nullcontext()
+            if scenario == "Временный сбой":
+                failure = patch.object(
+                    assistant, "compare_login_history", wraps=assistant.compare_login_history,
+                    side_effect=[TimeoutError()] + [DEFAULT] * (limit - 1),
+                )
+            elif scenario == "Постоянный сбой":
+                failure = patch.object(assistant, "check_email_headers", side_effect=TimeoutError)
+            calls = []
+            print(f"{number}. {scenario}", flush=True)
+            try:
+                with failure:
+                    answer = asyncio.run(assistant.analyze_with_tools(
+                        query, data_dir, False, calls, agent=True, step_limit=limit,
+                    ))
+            except (ValueError, RuntimeError, OSError) as error:
+                sys.exit(f"Эксперимент {number} прерван - {error}")
+            for call in calls:
+                for field in ("arguments", "result"):
+                    if call[field]:
+                        call[field] = json.loads(call[field])
+                    else:
+                        del call[field]
+                print(call["step"], call["name"], call["status"])
+            records.append({
+                "scenario": scenario, "query": query, "step_limit": limit,
+                "trajectory": calls, "answer": answer,
+            })
+            output.write_text(json.dumps({"model": model, "experiments": records}, ensure_ascii=False, indent=2),
+                              encoding="utf-8")
+            print(answer, flush=True)
+        sys.exit(0)
 
     if args.compare_tools:
         data_dir = assistant.PROJECT_DIR / "sample_data"
@@ -146,6 +210,9 @@ if __name__ == "__main__":
         sys.exit(0)
 
     if args.tool_tests:
+        from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
+        from pydantic_ai.models.function import FunctionModel
+
         data_dir = assistant.PROJECT_DIR / "sample_data"
         checks = [
             ("lookup_file_hash", {"sha256": "abc"}, "Некорректный аргумент - sha256"),
@@ -163,6 +230,37 @@ if __name__ == "__main__":
                 print(f"{name} - {error}")
             else:
                 raise AssertionError(f"{name} принял некорректный запрос.")
+
+        login = {"login": "login.json", "history": "history.json"}
+        missing = ToolCallPart("check_email_headers", {"eml": "missing.eml", "domains": ["corp.example"]})
+        history = [
+            ToolCallPart("compare_login_history", {**login, "days": days}) for days in range(1, 8)
+        ]
+        fake = TextPart("Устройство встречалось 999 раз.")
+        cases = [
+            ("Ответ без вызова", [fake], "Недостаточно данных", 0),
+            ("Повтор после ошибки", [missing, missing], "Нужен файл .eml", 0),
+            ("Исправление аргументов", [
+                ToolCallPart("compare_login_history", {**login, "days": -1}),
+                ToolCallPart("compare_login_history", login), fake,
+            ], "13 из 23", 1),
+            ("Лимит шагов", history, "6 дн.", 6),
+        ]
+        query = "Проверь login.json, history.json и missing.eml. Домен corp.example."
+        for title, parts, expected, count in cases:
+            responses = iter(parts)
+            calls = []
+
+            def reply(messages, info):
+                return ModelResponse(parts=[next(responses)])
+
+            with patch("main.load_settings", return_value=("test", "test")):
+                with patch("pydantic_ai.models.openrouter.OpenRouterModel", return_value=FunctionModel(reply)):
+                    answer = asyncio.run(assistant.analyze_with_tools(query, data_dir, False, calls, agent=True))
+            assert expected in answer and "999" not in answer
+            assert sum(bool(call["result"]) for call in calls) == count
+            assert calls[-1]["step"] == len(parts)
+            print(f"{title} - {calls[-1]['status']}")
         sys.exit(0)
 
     if args.workflow_demo:

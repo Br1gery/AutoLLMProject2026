@@ -1,0 +1,492 @@
+{
+  "model": "nvidia/nemotron-3.5-super-vl:free",
+  "experiments": [
+    {
+      "scenario": "Простая задача",
+      "query": "Знакомо ли устройство из login.json? Журнал входов в history.json.",
+      "step_limit": 6,
+      "trajectory": [
+        {
+          "step": 1,
+          "name": "compare_login_history",
+          "arguments": {
+            "days": 30,
+            "history": "history.json",
+            "login": "login.json"
+          },
+          "status": "выполнено",
+          "result": {
+            "account": "user01",
+            "days": 30,
+            "history_count": 26,
+            "hour_matches": 9,
+            "device": {
+              "value": "ws-01",
+              "recorded": 23,
+              "matches": 13
+            },
+            "network": {
+              "value": "vpn",
+              "recorded": 23,
+              "matches": 13
+            }
+          }
+        },
+        {
+          "step": 2,
+          "name": "агент",
+          "status": "Проверки завершены."
+        }
+      ],
+      "answer": "user01, 30 дн. Устройство ws-01 - 13 из 23. Сеть vpn - 13 из 23. Совпадений по часу - 9 из 26. Устройство уже встречалось."
+    },
+    {
+      "scenario": "Простая задача",
+      "query": "Проверь From и Reply-To в mail.eml. Корпоративный домен corp.example.",
+      "step_limit": 6,
+      "trajectory": [
+        {
+          "step": 1,
+          "name": "check_email_headers",
+          "arguments": {
+            "domains": [
+              "corp.example"
+            ],
+            "eml": "mail.eml"
+          },
+          "status": "выполнено",
+          "result": {
+            "from_domains": [
+              "corp.example"
+            ],
+            "reply_to_domains": [
+              "corp.example"
+            ],
+            "from_external_domains": [],
+            "reply_to_external_domains": [],
+            "reply_to_differs": false,
+            "headers_with_errors": []
+          }
+        },
+        {
+          "step": 2,
+          "name": "агент",
+          "status": "Проверки завершены."
+        }
+      ],
+      "answer": "mail.eml - From - corp.example. Reply-To - corp.example."
+    },
+    {
+      "scenario": "Многошаговая задача",
+      "query": "Устройство из login_unusual.json действительно новое для аккаунта? Журнал входов в history.json.",
+      "step_limit": 6,
+      "trajectory": [
+        {
+          "step": 1,
+          "name": "compare_login_history",
+          "arguments": {
+            "days": 30,
+            "history": "history.json",
+            "login": "login_unusual.json"
+          },
+          "status": "выполнено",
+          "result": {
+            "account": "user01",
+            "days": 30,
+            "history_count": 26,
+            "hour_matches": 0,
+            "device": {
+              "value": "ws-91",
+              "recorded": 23,
+              "matches": 0
+            },
+            "network": {
+              "value": "guest",
+              "recorded": 23,
+              "matches": 0
+            }
+          }
+        },
+        {
+          "step": 2,
+          "name": "compare_login_history",
+          "arguments": {
+            "days": 90,
+            "history": "history.json",
+            "login": "login_unusual.json"
+          },
+          "status": "выполнено",
+          "result": {
+            "account": "user01",
+            "days": 90,
+            "history_count": 27,
+            "hour_matches": 1,
+            "device": {
+              "value": "ws-91",
+              "recorded": 24,
+              "matches": 1
+            },
+            "network": {
+              "value": "guest",
+              "recorded": 24,
+              "matches": 1
+            }
+          }
+        },
+        {
+          "step": 3,
+          "name": "агент",
+          "status": "Ответ не совпал с проверками. Использованы факты инструментов."
+        }
+      ],
+      "answer": "user01, 30 дн. Устройство ws-91 - 0 из 23. Сеть guest - 0 из 23. Совпадений по часу - 0 из 26.\nuser01, 90 дн. Устройство ws-91 - 1 из 24. Сеть guest - 1 из 24. Совпадений по часу - 1 из 27. Устройство уже встречалось."
+    },
+    {
+      "scenario": "Многошаговая задача",
+      "query": "Какие признаки подозрительны в письме mail_external_reply.eml и во входе login_unusual.json у user01? Чего не хватает для проверки связи событий? Корпоративный домен corp.example. Журнал входов в history.json.",
+      "step_limit": 6,
+      "trajectory": [
+        {
+          "step": 1,
+          "name": "check_email_headers",
+          "arguments": {
+            "domains": [
+              "corp.example"
+            ],
+            "eml": "mail_external_reply.eml"
+          },
+          "status": "выполнено",
+          "result": {
+            "from_domains": [
+              "corp.example"
+            ],
+            "reply_to_domains": [
+              "external.example"
+            ],
+            "from_external_domains": [],
+            "reply_to_external_domains": [
+              "external.example"
+            ],
+            "reply_to_differs": true,
+            "headers_with_errors": []
+          }
+        },
+        {
+          "step": 2,
+          "name": "compare_login_history",
+          "arguments": {
+            "days": 30,
+            "history": "history.json",
+            "login": "login_unusual.json"
+          },
+          "status": "выполнено",
+          "result": {
+            "account": "user01",
+            "days": 30,
+            "history_count": 26,
+            "hour_matches": 0,
+            "device": {
+              "value": "ws-91",
+              "recorded": 23,
+              "matches": 0
+            },
+            "network": {
+              "value": "guest",
+              "recorded": 23,
+              "matches": 0
+            }
+          }
+        },
+        {
+          "step": 3,
+          "name": "compare_login_history",
+          "arguments": {
+            "days": 90,
+            "history": "history.json",
+            "login": "login_unusual.json"
+          },
+          "status": "выполнено",
+          "result": {
+            "account": "user01",
+            "days": 90,
+            "history_count": 27,
+            "hour_matches": 1,
+            "device": {
+              "value": "ws-91",
+              "recorded": 24,
+              "matches": 1
+            },
+            "network": {
+              "value": "guest",
+              "recorded": 24,
+              "matches": 1
+            }
+          }
+        },
+        {
+          "step": 4,
+          "name": "агент",
+          "status": "Ответ не совпал с проверками. Использованы факты инструментов."
+        }
+      ],
+      "answer": "mail_external_reply.eml - From - corp.example. Reply-To - external.example. Внешний Reply-To сам по себе не доказывает фишинг.\nuser01, 30 дн. Устройство ws-91 - 0 из 23. Сеть guest - 0 из 23. Совпадений по часу - 0 из 26.\nuser01, 90 дн. Устройство ws-91 - 1 из 24. Сеть guest - 1 из 24. Совпадений по часу - 1 из 27. Устройство уже встречалось.\nДля проверки связи письма и входа нужно сопоставить время доставки и время входа."
+    },
+    {
+      "scenario": "Временный сбой",
+      "query": "Сколько раз встречалась сеть из login.json за 30 дней по данным history.json?",
+      "step_limit": 6,
+      "trajectory": [
+        {
+          "step": 1,
+          "name": "compare_login_history",
+          "arguments": {
+            "days": 30,
+            "history": "history.json",
+            "login": "login.json"
+          },
+          "status": "тайм-аут"
+        },
+        {
+          "step": 2,
+          "name": "compare_login_history",
+          "arguments": {
+            "days": 30,
+            "history": "history.json",
+            "login": "login.json"
+          },
+          "status": "выполнено",
+          "result": {
+            "account": "user01",
+            "days": 30,
+            "history_count": 26,
+            "hour_matches": 9,
+            "device": {
+              "value": "ws-01",
+              "recorded": 23,
+              "matches": 13
+            },
+            "network": {
+              "value": "vpn",
+              "recorded": 23,
+              "matches": 13
+            }
+          }
+        },
+        {
+          "step": 3,
+          "name": "агент",
+          "status": "Проверки завершены."
+        }
+      ],
+      "answer": "user01, 30 дн. Устройство ws-01 - 13 из 23. Сеть vpn - 13 из 23. Совпадений по часу - 9 из 26. Устройство уже встречалось."
+    },
+    {
+      "scenario": "Постоянный сбой",
+      "query": "Проверь домен ответа в mail_external_reply.eml. Домен компании corp.example.",
+      "step_limit": 6,
+      "trajectory": [
+        {
+          "step": 1,
+          "name": "check_email_headers",
+          "arguments": {
+            "domains": [
+              "corp.example"
+            ],
+            "eml": "mail_external_reply.eml"
+          },
+          "status": "тайм-аут"
+        },
+        {
+          "step": 2,
+          "name": "check_email_headers",
+          "arguments": {
+            "domains": [
+              "corp.example"
+            ],
+            "eml": "mail_external_reply.eml"
+          },
+          "status": "тайм-аут"
+        },
+        {
+          "step": 2,
+          "name": "агент",
+          "status": "Недостаточно данных. Повторная проверка не дала новых данных."
+        }
+      ],
+      "answer": "Недостаточно данных. Истекло время ожидания ответа инструмента."
+    },
+    {
+      "scenario": "Отсутствие данных",
+      "query": "Устройство из login_no_history.json действительно новое для аккаунта? Журнал входов в history.json.",
+      "step_limit": 6,
+      "trajectory": [
+        {
+          "step": 1,
+          "name": "compare_login_history",
+          "arguments": {
+            "days": 30,
+            "history": "history.json",
+            "login": "login_no_history.json"
+          },
+          "status": "нет истории",
+          "result": {
+            "account": "user07",
+            "days": 30,
+            "history_count": 0,
+            "hour_matches": 0,
+            "device": {
+              "value": "ws-07",
+              "recorded": 0,
+              "matches": null
+            },
+            "network": {
+              "value": "office",
+              "recorded": 0,
+              "matches": null
+            }
+          }
+        },
+        {
+          "step": 2,
+          "name": "compare_login_history",
+          "arguments": {
+            "days": 90,
+            "history": "history.json",
+            "login": "login_no_history.json"
+          },
+          "status": "нет истории",
+          "result": {
+            "account": "user07",
+            "days": 90,
+            "history_count": 0,
+            "hour_matches": 0,
+            "device": {
+              "value": "ws-07",
+              "recorded": 0,
+              "matches": null
+            },
+            "network": {
+              "value": "office",
+              "recorded": 0,
+              "matches": null
+            }
+          }
+        },
+        {
+          "step": 3,
+          "name": "агент",
+          "status": "Проверки завершены."
+        }
+      ],
+      "answer": "user07, 30 дн. Нет записей о входах. Нужна история аккаунта.\nuser07, 90 дн. Нет записей о входах. Нужна история аккаунта."
+    },
+    {
+      "scenario": "Отсутствие данных",
+      "query": "Проверь missing.eml. Корпоративный домен corp.example.",
+      "step_limit": 6,
+      "trajectory": [
+        {
+          "step": 1,
+          "name": "check_email_headers",
+          "arguments": {
+            "domains": [
+              "corp.example"
+            ],
+            "eml": "missing.eml"
+          },
+          "status": "ошибка - Нужен файл .eml в папке с данными."
+        },
+        {
+          "step": 2,
+          "name": "check_email_headers",
+          "arguments": {
+            "domains": [
+              "corp.example"
+            ],
+            "eml": "missing.eml"
+          },
+          "status": "повтор заблокирован"
+        },
+        {
+          "step": 2,
+          "name": "агент",
+          "status": "Недостаточно данных. Повторная проверка не дала новых данных."
+        }
+      ],
+      "answer": "Недостаточно данных. Нужен файл .eml в папке с данными."
+    },
+    {
+      "scenario": "Отсутствие данных",
+      "query": "Куда ведёт Reply-To в mail_no_reply_to.eml? Домен компании corp.example.",
+      "step_limit": 6,
+      "trajectory": [
+        {
+          "step": 1,
+          "name": "check_email_headers",
+          "arguments": {
+            "domains": [
+              "corp.example"
+            ],
+            "eml": "mail_no_reply_to.eml"
+          },
+          "status": "выполнено",
+          "result": {
+            "from_domains": [
+              "corp.example"
+            ],
+            "reply_to_domains": [],
+            "from_external_domains": [],
+            "reply_to_external_domains": [],
+            "reply_to_differs": null,
+            "headers_with_errors": []
+          }
+        },
+        {
+          "step": 2,
+          "name": "агент",
+          "status": "Проверки завершены."
+        }
+      ],
+      "answer": "mail_no_reply_to.eml - From - corp.example. Reply-To - отсутствует."
+    },
+    {
+      "scenario": "Лимит шагов",
+      "query": "Сравни входы login.json и login_unusual.json с history.json за 30 дней. Для каждого входа укажи число совпадений по устройству.",
+      "step_limit": 1,
+      "trajectory": [
+        {
+          "step": 1,
+          "name": "compare_login_history",
+          "arguments": {
+            "days": 30,
+            "history": "history.json",
+            "login": "login.json"
+          },
+          "status": "выполнено",
+          "result": {
+            "account": "user01",
+            "days": 30,
+            "history_count": 26,
+            "hour_matches": 9,
+            "device": {
+              "value": "ws-01",
+              "recorded": 23,
+              "matches": 13
+            },
+            "network": {
+              "value": "vpn",
+              "recorded": 23,
+              "matches": 13
+            }
+          }
+        },
+        {
+          "step": 2,
+          "name": "агент",
+          "status": "Лимит шагов исчерпан."
+        }
+      ],
+      "answer": "user01, 30 дн. Устройство ws-01 - 13 из 23. Сеть vpn - 13 из 23. Совпадений по часу - 9 из 26. Устройство уже встречалось."
+    }
+  ]
+}
