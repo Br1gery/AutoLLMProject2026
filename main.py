@@ -307,9 +307,57 @@ def run_tool(name: str, values: dict, data_dir: Path, source: Optional[str] = No
     return json.dumps(result, ensure_ascii=False)
 
 
+def tool_fact(name: str, values: dict, data: dict) -> tuple[str, str]:
+    status = "выполнено"
+    if name == "compare_login_history":
+        days = data["days"]
+        device = data["device"]
+        fact = f"{data['account']}, {days} дн. "
+        if not data["history_count"]:
+            fact += "Нет записей о входах. Нужна история аккаунта."
+            status = "нет истории"
+        else:
+            for field, title in (("device", "Устройство"), ("network", "Сеть")):
+                item = data[field]
+                if item["matches"] is None:
+                    fact += f"{title} - недостаточно данных. "
+                    status = "неполные данные"
+                else:
+                    fact += f"{title} {item['value']} - {item['matches']} из {item['recorded']}. "
+            fact += f"Совпадений по часу - {data['hour_matches']} из {data['history_count']}."
+        if device["matches"]:
+            fact += " Устройство уже встречалось."
+        elif device["value"] and days < 90:
+            data["note"] = "Если период не ограничен, вызови compare_login_history с days=90 до итога."
+    elif name == "check_email_headers":
+        if data["headers_with_errors"]:
+            fact = "Некорректные заголовки - " + ", ".join(data["headers_with_errors"]) + "."
+            status = "неполные данные"
+        else:
+            sender = ", ".join(data["from_domains"])
+            reply = ", ".join(data["reply_to_domains"]) or "отсутствует"
+            fact = f"From - {sender}. Reply-To - {reply}."
+            if data["from_external_domains"]:
+                fact += " Внешний домен From."
+            if data["reply_to_external_domains"]:
+                fact += " Внешний Reply-To сам по себе не доказывает фишинг."
+        fact = f"{values['eml']} - {fact}"
+    elif data["status"] == "not_found":
+        fact = "В VirusTotal нет отчёта по этому SHA-256. Безопасность файла неизвестна."
+        status = "нет отчёта"
+    elif data["malicious"] is None or data["suspicious"] is None:
+        fact = "В отчёте VirusTotal недостаточно данных о срабатываниях."
+        status = "неполные данные"
+    else:
+        fact = f"VirusTotal - вредоносных срабатываний {data['malicious']}, подозрительных {data['suspicious']}."
+    if name == "lookup_file_hash":
+        fact = f"{values['sha256']} - {fact}"
+    return fact, status
+
+
 async def analyze_with_tools(
     alert: str, data_dir: Path, use_mcp: bool, calls_log: Optional[list[dict]] = None,
-    *, agent: bool = False, step_limit: int = 6,
+    *, agent: bool = False, step_limit: int = 6, usage=None,
 ) -> str:
     if not alert.strip():
         raise ValueError("Текст запроса пуст.")
@@ -377,50 +425,7 @@ async def analyze_with_tools(
                 raise ModelRetry(str(error)) from error
             completed.add(name)
             errors.pop(source, None)
-            status = "выполнено"
-            if name == "compare_login_history":
-                days = data["days"]
-                device = data["device"]
-                fact = f"{data['account']}, {days} дн. "
-                if not data["history_count"]:
-                    fact += "Нет записей о входах. Нужна история аккаунта."
-                    status = "нет истории"
-                else:
-                    for field, title in (("device", "Устройство"), ("network", "Сеть")):
-                        item = data[field]
-                        if item["matches"] is None:
-                            fact += f"{title} - недостаточно данных. "
-                            status = "неполные данные"
-                        else:
-                            fact += f"{title} {item['value']} - {item['matches']} из {item['recorded']}. "
-                    fact += f"Совпадений по часу - {data['hour_matches']} из {data['history_count']}."
-                if device["matches"]:
-                    fact += " Устройство уже встречалось."
-                elif device["value"] and days < 90:
-                    data["note"] = "Если период не ограничен, вызови compare_login_history с days=90 до итога."
-            elif name == "check_email_headers":
-                if data["headers_with_errors"]:
-                    fact = "Некорректные заголовки - " + ", ".join(data["headers_with_errors"]) + "."
-                    status = "неполные данные"
-                else:
-                    sender = ", ".join(data["from_domains"])
-                    reply = ", ".join(data["reply_to_domains"]) or "отсутствует"
-                    fact = f"From - {sender}. Reply-To - {reply}."
-                    if data["from_external_domains"]:
-                        fact += " Внешний домен From."
-                    if data["reply_to_external_domains"]:
-                        fact += " Внешний Reply-To сам по себе не доказывает фишинг."
-                fact = f"{values['eml']} - {fact}"
-            elif data["status"] == "not_found":
-                fact = "В VirusTotal нет отчёта по этому SHA-256. Безопасность файла неизвестна."
-                status = "нет отчёта"
-            elif data["malicious"] is None or data["suspicious"] is None:
-                fact = "В отчёте VirusTotal недостаточно данных о срабатываниях."
-                status = "неполные данные"
-            else:
-                fact = f"VirusTotal - вредоносных срабатываний {data['malicious']}, подозрительных {data['suspicious']}."
-            if name == "lookup_file_hash":
-                fact = f"{values['sha256']} - {fact}"
+            fact, status = tool_fact(name, values, data)
             log(last_step, name, status, arguments, result)
             facts.append(fact)
             data["fact"] = fact
@@ -451,7 +456,7 @@ async def analyze_with_tools(
             capabilities=[PrepareTools(available_tools)],
         )
         try:
-            answer = await investigator.run(alert, usage_limits=UsageLimits(request_limit=limit + 1))
+            answer = await investigator.run(alert, usage=usage, usage_limits=UsageLimits(request_limit=limit + 1))
         except ModelHTTPError as error:
             log(step, "OpenRouter", f"HTTP {error.status_code}")
             raise RuntimeError(f"OpenRouter вернул HTTP {error.status_code}.") from error

@@ -112,9 +112,10 @@ if __name__ == "__main__":
     modes.add_argument("--tool-tests", action="store_true", help="проверить ошибки инструментов")
     modes.add_argument("--compare-tools", action="store_true", help="сравнить прямые вызовы и MCP")
     modes.add_argument("--agent-tests", action="store_true", help="эксперименты с агентом через OpenRouter")
+    modes.add_argument("--compare-agent", action="store_true", help="сравнить агента и Sequential")
     args = parser.parse_args()
 
-    if args.agent_tests:
+    if args.agent_tests or args.compare_agent:
         cases = [
             ("Простая задача", "Знакомо ли устройство из login.json? Журнал входов в history.json."),
             ("Простая задача", "Проверь From и Reply-To в mail.eml. Корпоративный домен corp.example."),
@@ -134,6 +135,140 @@ if __name__ == "__main__":
         ]
         _, model = load_settings()
         data_dir = assistant.PROJECT_DIR / "sample_data"
+
+    if args.compare_agent:
+        from pydantic_ai import RunUsage
+
+        checks = {
+            1: ["Устройство ws-01 - 13 из 23"],
+            5: ["Сеть vpn - 13 из 23"],
+            6: ["истекло время ожидания"],
+            3: ["30 дн", "Устройство ws-91 - 0 из 23", "90 дн", "Устройство ws-91 - 1 из 24"],
+            2: ["From - corp.example", "Reply-To - corp.example"],
+            7: ["90 дн", "нет записей"],
+            4: ["Reply-To - external.example", "Устройство ws-91 - 1 из 24"],
+            9: ["Reply-To - отсутствует"],
+        }
+        output = assistant.PROJECT_DIR / "comparison.json"
+        comparison = {"model": model, "tasks": []}
+        if output.exists():
+            saved = json.loads(output.read_text(encoding="utf-8"))
+            if saved["model"] == model and "summary" not in saved and all(
+                task["id"] == number and task["expected"] == checks[number]
+                for task, number in zip(saved["tasks"], checks)
+            ):
+                comparison = saved
+        tasks = comparison["tasks"]
+        for index, (number, expected) in enumerate(checks.items()):
+            scenario, query = cases[number - 1]
+            if number == 4:
+                query = ("Какой Reply-To в mail_external_reply.eml и встречалось ли устройство из "
+                         "login_unusual.json у user01? Домен corp.example. Журнал входов в history.json.")
+            if index == len(tasks):
+                tasks.append({"id": number, "scenario": scenario, "query": query, "expected": expected, "runs": {}})
+            runs = tasks[index]["runs"]
+            order = ["workflow", "agent"] if index % 2 == 0 else ["agent", "workflow"]
+            for mode in order:
+                if mode in runs:
+                    continue
+                print(f"{number} - {mode}", flush=True)
+                calls = []
+                tokens = []
+                usage = RunUsage()
+                failure = nullcontext()
+                if number == 5:
+                    failure = patch.object(
+                        assistant, "compare_login_history", wraps=assistant.compare_login_history,
+                        side_effect=[TimeoutError()] + [DEFAULT] * 5,
+                    )
+                elif number == 6:
+                    failure = patch.object(assistant, "check_email_headers", side_effect=TimeoutError)
+                answer = None
+                error = None
+                with failure, patch.object(assistant, "run_tool", wraps=assistant.run_tool) as tools:
+                    started = perf_counter()
+                    try:
+                        if mode == "agent":
+                            answer = asyncio.run(assistant.analyze_with_tools(
+                                query, data_dir, False, calls, agent=True, usage=usage,
+                            ))
+                        else:
+                            plan = []
+                            for word in query.split():
+                                file = word.strip(".,?")
+                                if file.endswith(".eml"):
+                                    plan.append(("check_email_headers", {"eml": file, "domains": ["corp.example"]}))
+                                if file.startswith("login") and file.endswith(".json"):
+                                    for days in ([30] if "за 30 дней" in query else [30, 90]):
+                                        plan.append(("compare_login_history", {
+                                            "login": file, "history": "history.json", "days": days,
+                                        }))
+                            facts = []
+                            for name, values in plan:
+                                for attempt in range(2):
+                                    try:
+                                        raw = assistant.run_tool(name, values, data_dir, source=query)
+                                        fact, _ = assistant.tool_fact(name, values, json.loads(raw))
+                                        facts.append(fact)
+                                        break
+                                    except TimeoutError:
+                                        if attempt:
+                                            facts.append("Истекло время ожидания ответа инструмента.")
+                            answer = analyze_workflow("\n".join(facts), request_tokens=tokens)
+                    except (RuntimeError, ValueError, OSError) as exc:
+                        error = str(exc)
+                    elapsed = perf_counter() - started
+                if error and "OpenRouter" in error:
+                    sys.exit(error)
+                if mode == "agent":
+                    llm_calls = usage.requests
+                    total = usage.total_tokens or None
+                    text = answer or ""
+                else:
+                    llm_calls = len(tokens)
+                    total = sum(tokens) if tokens and None not in tokens else None
+                    text = " ".join(answer["evidence"]) if answer else ""
+                facts_match = all(part.lower() in text.lower() for part in expected)
+                if number == 6:
+                    facts_match = facts_match and "external.example" not in str(answer)
+                if number == 7:
+                    facts_match = facts_match and "уже встречалось" not in text.lower()
+                success = facts_match and number not in (6, 7)
+                correct = facts_match
+                if mode == "workflow" and answer:
+                    correct = (
+                        facts_match and answer["event_type"] == "insufficient_data"
+                        and answer["priority"] == "unknown"
+                    )
+                trace = [{"name": call.args[0], "arguments": call.args[1]} for call in tools.call_args_list]
+                runs[mode] = {
+                    "answer": answer, "error": error, "success": success, "tools": trace,
+                    "correct": correct, "llm_calls": llm_calls, "tool_calls": tools.call_count,
+                    "tokens": total, "seconds": round(elapsed, 3),
+                }
+                print(llm_calls, tools.call_count, total, round(elapsed, 3), correct, flush=True)
+                output.write_text(json.dumps(comparison, ensure_ascii=False, indent=2), encoding="utf-8")
+        comparison["summary"] = {}
+        for mode in ("workflow", "agent"):
+            runs = [task["runs"][mode] for task in tasks]
+            faults = [task["runs"][mode] for task in tasks if task["id"] in (5, 6)]
+            summary = {
+                "success_rate": mean(run["success"] for run in runs),
+                "correctness": mean(run["correct"] for run in runs),
+                "fault_tolerance": mean(
+                    run["tool_calls"] == 2 and run["tools"][0] == run["tools"][1]
+                    and (run["success"] or run["correct"]) for run in faults
+                ),
+            }
+            for metric in ("llm_calls", "tool_calls", "tokens", "seconds"):
+                values = [run[metric] for run in runs]
+                summary[metric] = round(mean(values), 3) if None not in values else None
+            comparison["summary"][mode] = summary
+            print(mode, summary)
+        output.write_text(json.dumps(comparison, ensure_ascii=False, indent=2), encoding="utf-8")
+        sys.exit(0)
+
+    if args.agent_tests:
         output = assistant.PROJECT_DIR / "agent_results.json"
         records = []
         if output.exists():
