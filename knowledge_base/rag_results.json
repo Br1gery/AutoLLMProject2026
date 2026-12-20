@@ -1,0 +1,983 @@
+{
+  "model": "nvidia/nemotron-3.5-super-vl:free",
+  "cases": [
+    {
+      "question": "Куда уйдёт ответ на письмо без Reply-To?",
+      "expected": [
+        "email_headers-3"
+      ],
+      "runs": {
+        "baseline": {
+          "found": [
+            "email_headers-3",
+            "email_headers-2",
+            "email_headers-5"
+          ],
+          "ms": 4.966,
+          "chars": 1363,
+          "recall": 1.0,
+          "rr": 1.0,
+          "answer": "На адрес из поля From.",
+          "sources": [
+            "email_headers-3"
+          ]
+        },
+        "hybrid": {
+          "found": [
+            "email_headers-2",
+            "email_headers-3",
+            "email_headers-5"
+          ],
+          "ms": 4.326,
+          "chars": 1363,
+          "recall": 1.0,
+          "rr": 0.5,
+          "answer": "Ответ обычно уйдёт на адрес из поля From.",
+          "sources": [
+            "email_headers-3"
+          ]
+        },
+        "filter": {
+          "found": [
+            "email_headers-3",
+            "email_headers-2",
+            "email_headers-5"
+          ],
+          "ms": 4.635,
+          "chars": 1363,
+          "recall": 1.0,
+          "rr": 1.0,
+          "answer": "На адрес из поля From.",
+          "sources": [
+            "email_headers-3"
+          ]
+        },
+        "hybrid_filter": {
+          "found": [
+            "email_headers-2",
+            "email_headers-3",
+            "email_headers-5"
+          ],
+          "ms": 4.417,
+          "chars": 1363,
+          "recall": 1.0,
+          "rr": 0.5,
+          "answer": "Ответ обычно уйдёт на адрес из поля From.",
+          "sources": [
+            "email_headers-3"
+          ]
+        }
+      }
+    },
+    {
+      "question": "Загружает ли VirusTotal сам файл при проверке по хешу в проекте?",
+      "expected": [
+        "virustotal-1"
+      ],
+      "runs": {
+        "baseline": {
+          "found": [
+            "virustotal-1",
+            "virustotal-4",
+            "file_investigation-1"
+          ],
+          "ms": 6.006,
+          "chars": 1160,
+          "recall": 1.0,
+          "rr": 1.0,
+          "answer": "Нет, содержимое файла при проверке по хешу не загружается.",
+          "sources": [
+            "virustotal-1"
+          ]
+        },
+        "hybrid": {
+          "found": [
+            "virustotal-4",
+            "virustotal-1",
+            "file_investigation-4"
+          ],
+          "ms": 6.906,
+          "chars": 1137,
+          "recall": 1.0,
+          "rr": 0.5,
+          "answer": "Нет, содержимое файла при проверке по хешу не загружается.",
+          "sources": [
+            "virustotal-1"
+          ]
+        },
+        "filter": {
+          "found": [
+            "virustotal-1",
+            "virustotal-4",
+            "virustotal-5"
+          ],
+          "ms": 6.228,
+          "chars": 1137,
+          "recall": 1.0,
+          "rr": 1.0,
+          "answer": "Нет, содержимое файла при проверке по хешу не загружается.",
+          "sources": [
+            "virustotal-1"
+          ]
+        },
+        "hybrid_filter": {
+          "found": [
+            "virustotal-4",
+            "virustotal-1",
+            "virustotal-2"
+          ],
+          "ms": 5.417,
+          "chars": 1247,
+          "recall": 1.0,
+          "rr": 0.5,
+          "answer": "Нет, содержимое файла при проверке по хешу не загружается.",
+          "sources": [
+            "virustotal-1"
+          ]
+        }
+      }
+    },
+    {
+      "question": "Какие периоды истории входов проверяют для незнакомого устройства?",
+      "expected": [
+        "signin_history-2"
+      ],
+      "runs": {
+        "baseline": {
+          "found": [
+            "signin_history-1",
+            "signin_history-5",
+            "signin_history-2"
+          ],
+          "ms": 4.387,
+          "chars": 1313,
+          "recall": 1.0,
+          "rr": 0.3333333333333333,
+          "answer": "30 дней до события, а если устройство не встречалось и период не задан, то 90 дней.",
+          "sources": [
+            "signin_history-2"
+          ]
+        },
+        "hybrid": {
+          "found": [
+            "signin_history-1",
+            "file_investigation-4",
+            "signin_history-5"
+          ],
+          "ms": 4.621,
+          "chars": 1176,
+          "recall": 0.0,
+          "rr": 0,
+          "answer": "В базе знаний недостаточно данных",
+          "sources": []
+        },
+        "filter": {
+          "found": [
+            "signin_history-1",
+            "signin_history-5",
+            "signin_history-2"
+          ],
+          "ms": 5.252,
+          "chars": 1313,
+          "recall": 1.0,
+          "rr": 0.3333333333333333,
+          "answer": "30 дней до события, а если устройство не встречалось и период не задан, то 90 дней.",
+          "sources": [
+            "signin_history-2"
+          ]
+        },
+        "hybrid_filter": {
+          "found": [
+            "signin_history-1",
+            "signin_history-5",
+            "signin_history-2"
+          ],
+          "ms": 4.54,
+          "chars": 1313,
+          "recall": 1.0,
+          "rr": 0.3333333333333333,
+          "answer": "30 дней до события, а если устройство не встречалось и период не задан, то 90 дней.",
+          "sources": [
+            "signin_history-2"
+          ]
+        }
+      }
+    },
+    {
+      "question": "После подключения через VPN город входа изменился. Чем проверить такое объяснение?",
+      "expected": [
+        "signin_history-4"
+      ],
+      "runs": {
+        "baseline": {
+          "found": [
+            "signin_history-4",
+            "windows_logons-2",
+            "windows_logons-4"
+          ],
+          "ms": 5.331,
+          "chars": 1213,
+          "recall": 1.0,
+          "rr": 1.0,
+          "answer": "Нужны сведения о подключении к VPN в тот же период.",
+          "sources": [
+            "signin_history-4"
+          ]
+        },
+        "hybrid": {
+          "found": [
+            "signin_history-4",
+            "windows_logons-2",
+            "email_headers-5"
+          ],
+          "ms": 5.658,
+          "chars": 1388,
+          "recall": 1.0,
+          "rr": 1.0,
+          "answer": "Нужны сведения о подключении к VPN в тот же период.",
+          "sources": [
+            "signin_history-4"
+          ]
+        },
+        "filter": {
+          "found": [
+            "signin_history-4",
+            "signin_history-1",
+            "signin_history-2"
+          ],
+          "ms": 4.995,
+          "chars": 1293,
+          "recall": 1.0,
+          "rr": 1.0,
+          "answer": "Нужны сведения о подключении к VPN в тот же период.",
+          "sources": [
+            "signin_history-4"
+          ]
+        },
+        "hybrid_filter": {
+          "found": [
+            "signin_history-4",
+            "signin_history-3",
+            "signin_history-5"
+          ],
+          "ms": 6.088,
+          "chars": 1303,
+          "recall": 1.0,
+          "rr": 1.0,
+          "answer": "Нужны сведения о подключении к VPN в тот же период.",
+          "sources": [
+            "signin_history-4"
+          ]
+        }
+      }
+    },
+    {
+      "question": "Антивирус нашёл программу на диске. Как выяснить, открывали ли её?",
+      "expected": [
+        "file_investigation-3"
+      ],
+      "runs": {
+        "baseline": {
+          "found": [
+            "file_investigation-1",
+            "virustotal-1",
+            "file_investigation-4"
+          ],
+          "ms": 6.246,
+          "chars": 1196,
+          "recall": 0.0,
+          "rr": 0,
+          "answer": "Проверить историю устройства на активность процесса и его потомков, если файл был запущен до помещения в карантин. По текущему отсутствию файла нельзя восстановить, запускался ли он ранее.",
+          "sources": [
+            "file_investigation-4"
+          ]
+        },
+        "hybrid": {
+          "found": [
+            "file_investigation-3",
+            "virustotal-3",
+            "file_investigation-4"
+          ],
+          "ms": 6.252,
+          "chars": 1235,
+          "recall": 1.0,
+          "rr": 1.0,
+          "answer": "Сопоставьте время обнаружения файла с журналом процессов на устройстве, проверив путь, хеш, учётную запись и родительский процесс. Если в журнале только событие сохранения вложения, факт запуска остаётся неизвестным. При отсутствии файла (например, после карантина) нельзя восстановить, запускался ли он ранее.",
+          "sources": [
+            "file_investigation-3",
+            "file_investigation-4"
+          ]
+        },
+        "filter": {
+          "found": [
+            "file_investigation-1",
+            "file_investigation-4",
+            "file_investigation-3"
+          ],
+          "ms": 5.626,
+          "chars": 1275,
+          "recall": 1.0,
+          "rr": 0.3333333333333333,
+          "answer": "Нужно сопоставить время обнаружения файла с журналом процессов на том же устройстве, проверив путь, хеш исполняемого файла, учётную запись и родительский процесс. Если в журнале есть только событие сохранения вложения, факт запуска остаётся неизвестным.",
+          "sources": [
+            "file_investigation-3"
+          ]
+        },
+        "hybrid_filter": {
+          "found": [
+            "file_investigation-3",
+            "file_investigation-4",
+            "file_investigation-1"
+          ],
+          "ms": 5.475,
+          "chars": 1275,
+          "recall": 1.0,
+          "rr": 1.0,
+          "answer": "Сопоставьте время обнаружения файла с журналом процессов на том же устройстве, проверив путь, хеш исполняемого файла, учётную запись и родительский процесс. Если в журнале есть только событие сохранения вложения, факт запуска остаётся неизвестным.",
+          "sources": [
+            "file_investigation-3"
+          ]
+        }
+      }
+    },
+    {
+      "question": "Отправитель подписался именем нашей компании. Как понять, её ли это адрес?",
+      "expected": [
+        "email_headers-1"
+      ],
+      "runs": {
+        "baseline": {
+          "found": [
+            "email_headers-1",
+            "email_headers-2",
+            "email_auth-3"
+          ],
+          "ms": 5.664,
+          "chars": 1195,
+          "recall": 1.0,
+          "rr": 1.0,
+          "answer": "Нужно проверить доменную часть адреса после знака @ в заголовке From, а также сравнить домен подписи DKIM (header.d) с доменом из From. Совпадение отображаемого имени с названием компании само по себе не подтверждает подлинность адреса.",
+          "sources": [
+            "email_headers-1",
+            "email_auth-3"
+          ]
+        },
+        "hybrid": {
+          "found": [
+            "email_headers-2",
+            "email_auth-2",
+            "email_headers-3"
+          ],
+          "ms": 4.983,
+          "chars": 1213,
+          "recall": 0.0,
+          "rr": 0,
+          "answer": "Нужно проверить заголовки: сравнить адрес From с доменом компании, посмотреть поле Reply-To и результат SPF (smtp.mailfrom). Если домены не совпадают или SPF не пройден для домена компании, адрес, скорее всего, не её.",
+          "sources": [
+            "email_headers-2",
+            "email_auth-2"
+          ]
+        },
+        "filter": {
+          "found": [
+            "email_headers-1",
+            "email_headers-2",
+            "email_headers-4"
+          ],
+          "ms": 5.772,
+          "chars": 1220,
+          "recall": 1.0,
+          "rr": 1.0,
+          "answer": "Нужно проверить доменную часть адреса после знака @ в заголовке From. Совпадение отображаемого имени с названием компании само по себе не подтверждает, что адрес принадлежит организации.",
+          "sources": [
+            "email_headers-1"
+          ]
+        },
+        "hybrid_filter": {
+          "found": [
+            "email_headers-2",
+            "email_headers-3",
+            "email_headers-1"
+          ],
+          "ms": 5.259,
+          "chars": 1247,
+          "recall": 1.0,
+          "rr": 0.3333333333333333,
+          "answer": "Нужно проверить доменную часть адреса после знака @ в заголовке From. Совпадение отображаемого имени или домена с корпоративным списком само по себе не удостоверяет личность отправителя.",
+          "sources": [
+            "email_headers-1"
+          ]
+        }
+      }
+    },
+    {
+      "question": "Что означает код 0xC0000072 в событии 4625?",
+      "expected": [
+        "windows_logons-4"
+      ],
+      "runs": {
+        "baseline": {
+          "found": [
+            "windows_logons-3",
+            "windows_logons-4",
+            "windows_logons-5"
+          ],
+          "ms": 5.691,
+          "chars": 1112,
+          "recall": 1.0,
+          "rr": 0.5,
+          "answer": "Код 0xC0000072 в событии 4625 означает, что учётная запись отключена.",
+          "sources": [
+            "windows_logons-4"
+          ]
+        },
+        "hybrid": {
+          "found": [
+            "windows_logons-4",
+            "windows_logons-3",
+            "windows_logons-2"
+          ],
+          "ms": 5.852,
+          "chars": 1197,
+          "recall": 1.0,
+          "rr": 1.0,
+          "answer": "Код 0xC0000072 в событии 4625 означает, что учётная запись отключена.",
+          "sources": [
+            "windows_logons-4"
+          ]
+        },
+        "filter": {
+          "found": [
+            "windows_logons-3",
+            "windows_logons-4",
+            "windows_logons-5"
+          ],
+          "ms": 6.496,
+          "chars": 1112,
+          "recall": 1.0,
+          "rr": 0.5,
+          "answer": "Код 0xC0000072 в событии 4625 означает, что учётная запись отключена.",
+          "sources": [
+            "windows_logons-4"
+          ]
+        },
+        "hybrid_filter": {
+          "found": [
+            "windows_logons-4",
+            "windows_logons-3",
+            "windows_logons-2"
+          ],
+          "ms": 6.218,
+          "chars": 1197,
+          "recall": 1.0,
+          "rr": 1.0,
+          "answer": "Код 0xC0000072 в событии 4625 означает, что учётная запись отключена.",
+          "sources": [
+            "windows_logons-4"
+          ]
+        }
+      }
+    },
+    {
+      "question": "Какой домен обозначает header.d при dkim=pass?",
+      "expected": [
+        "email_auth-3"
+      ],
+      "runs": {
+        "baseline": {
+          "found": [
+            "email_auth-3",
+            "email_auth-4",
+            "email_auth-1"
+          ],
+          "ms": 6.439,
+          "chars": 1217,
+          "recall": 1.0,
+          "rr": 1.0,
+          "answer": "Домен подписанта, указанный в заголовке DKIM (header.d).",
+          "sources": [
+            "email_auth-3"
+          ]
+        },
+        "hybrid": {
+          "found": [
+            "email_auth-3",
+            "email_auth-4",
+            "email_auth-2"
+          ],
+          "ms": 5.118,
+          "chars": 1177,
+          "recall": 1.0,
+          "rr": 1.0,
+          "answer": "Домен подписанта, указанный в заголовке DKIM (header.d).",
+          "sources": [
+            "email_auth-3"
+          ]
+        },
+        "filter": {
+          "found": [
+            "email_auth-3",
+            "email_auth-4",
+            "email_auth-1"
+          ],
+          "ms": 5.766,
+          "chars": 1217,
+          "recall": 1.0,
+          "rr": 1.0,
+          "answer": "Домен подписанта, указанный в заголовке DKIM (header.d).",
+          "sources": [
+            "email_auth-3"
+          ]
+        },
+        "hybrid_filter": {
+          "found": [
+            "email_auth-3",
+            "email_auth-4",
+            "email_auth-2"
+          ],
+          "ms": 6.001,
+          "chars": 1177,
+          "recall": 1.0,
+          "rr": 1.0,
+          "answer": "Домен подписанта, указанный в заголовке DKIM (header.d).",
+          "sources": [
+            "email_auth-3"
+          ]
+        }
+      }
+    },
+    {
+      "question": "Что значит matches = null в compare_login_history при history_count больше нуля?",
+      "expected": [
+        "signin_history-3"
+      ],
+      "runs": {
+        "baseline": {
+          "found": [
+            "signin_history-3",
+            "signin_history-5",
+            "windows_logons-5"
+          ],
+          "ms": 6.673,
+          "chars": 1294,
+          "recall": 1.0,
+          "rr": 1.0,
+          "answer": "matches в compare_login_history равен null, когда записи истории есть (history_count больше нуля), но ни в одной из них не заполнено устройство, поэтому сравнение по устройству невозможно.",
+          "sources": [
+            "signin_history-3"
+          ]
+        },
+        "hybrid": {
+          "found": [
+            "signin_history-3",
+            "signin_history-5",
+            "windows_logons-5"
+          ],
+          "ms": 6.988,
+          "chars": 1294,
+          "recall": 1.0,
+          "rr": 1.0,
+          "answer": "matches в compare_login_history равен null, когда записи истории есть (history_count больше нуля), но ни в одной из них не заполнено устройство, поэтому сравнение по устройству невозможно.",
+          "sources": [
+            "signin_history-3"
+          ]
+        },
+        "filter": {
+          "found": [
+            "signin_history-3",
+            "signin_history-5",
+            "signin_history-1"
+          ],
+          "ms": 6.739,
+          "chars": 1290,
+          "recall": 1.0,
+          "rr": 1.0,
+          "answer": "matches в compare_login_history равно null, когда записи истории есть, но ни в одной не заполнено устройство, поэтому сравнение по устройству невозможно.",
+          "sources": [
+            "signin_history-3"
+          ]
+        },
+        "hybrid_filter": {
+          "found": [
+            "signin_history-3",
+            "signin_history-5",
+            "signin_history-2"
+          ],
+          "ms": 6.634,
+          "chars": 1454,
+          "recall": 1.0,
+          "rr": 1.0,
+          "answer": "matches в таком случае равно null, потому что сравнение по устройству невозможно: записи есть, но ни в одной не заполнено устройство.",
+          "sources": [
+            "signin_history-3"
+          ]
+        }
+      }
+    },
+    {
+      "question": "Как отличить неверный пароль от отключённой учётной записи по кодам события 4625?",
+      "expected": [
+        "windows_logons-3",
+        "windows_logons-4"
+      ],
+      "runs": {
+        "baseline": {
+          "found": [
+            "windows_logons-3",
+            "windows_logons-4",
+            "windows_logons-5"
+          ],
+          "ms": 6.658,
+          "chars": 1112,
+          "recall": 1.0,
+          "rr": 1.0,
+          "answer": "По коду Sub Status: 0xC000006A означает неверный пароль, а 0xC0000072 — отключённую учётную запись.",
+          "sources": [
+            "windows_logons-3",
+            "windows_logons-4"
+          ]
+        },
+        "hybrid": {
+          "found": [
+            "windows_logons-3",
+            "windows_logons-5",
+            "windows_logons-4"
+          ],
+          "ms": 7.177,
+          "chars": 1112,
+          "recall": 1.0,
+          "rr": 1.0,
+          "answer": "Неверный пароль — код 0xC000006A, отключённая учётная запись — код 0xC0000072.",
+          "sources": [
+            "windows_logons-3",
+            "windows_logons-4"
+          ]
+        },
+        "filter": {
+          "found": [
+            "windows_logons-3",
+            "windows_logons-4",
+            "windows_logons-5"
+          ],
+          "ms": 9.46,
+          "chars": 1112,
+          "recall": 1.0,
+          "rr": 1.0,
+          "answer": "По коду Sub Status: 0xC000006A означает неверный пароль, а 0xC0000072 — отключённую учётную запись.",
+          "sources": [
+            "windows_logons-3",
+            "windows_logons-4"
+          ]
+        },
+        "hybrid_filter": {
+          "found": [
+            "windows_logons-3",
+            "windows_logons-5",
+            "windows_logons-4"
+          ],
+          "ms": 6.402,
+          "chars": 1112,
+          "recall": 1.0,
+          "rr": 1.0,
+          "answer": "Неверный пароль — код 0xC000006A, отключённая учётная запись — код 0xC0000072.",
+          "sources": [
+            "windows_logons-3",
+            "windows_logons-4"
+          ]
+        }
+      }
+    },
+    {
+      "question": "Чем отличается внешний Reply-To от отсутствующего при корпоративном From?",
+      "expected": [
+        "email_headers-2",
+        "email_headers-3"
+      ],
+      "runs": {
+        "baseline": {
+          "found": [
+            "email_headers-2",
+            "email_headers-3",
+            "email_headers-1"
+          ],
+          "ms": 6.122,
+          "chars": 1247,
+          "recall": 1.0,
+          "rr": 1.0,
+          "answer": "При внешнем Reply-To ответы уходят на указанный сторонний адрес, возможно за пределы организации, тогда при отсутствии Reply-To клиент отвечает на адрес из From.",
+          "sources": [
+            "email_headers-2",
+            "email_headers-3"
+          ]
+        },
+        "hybrid": {
+          "found": [
+            "email_headers-2",
+            "email_headers-3",
+            "email_auth-1"
+          ],
+          "ms": 6.93,
+          "chars": 1253,
+          "recall": 1.0,
+          "rr": 1.0,
+          "answer": "При внешнем Reply-To ответ может уйти за пределы организации, даже если From корпоративный. При отсутствии Reply-To клиент обычно предлагает ответить на адрес из From.",
+          "sources": [
+            "email_headers-2",
+            "email_headers-3"
+          ]
+        },
+        "filter": {
+          "found": [
+            "email_headers-2",
+            "email_headers-3",
+            "email_headers-1"
+          ],
+          "ms": 6.216,
+          "chars": 1247,
+          "recall": 1.0,
+          "rr": 1.0,
+          "answer": "При внешнем Reply-To ответы уходят на указанный сторонний адрес, возможно за пределы организации, тогда при отсутствии Reply-To клиент отвечает на адрес из From.",
+          "sources": [
+            "email_headers-2",
+            "email_headers-3"
+          ]
+        },
+        "hybrid_filter": {
+          "found": [
+            "email_headers-2",
+            "email_headers-3",
+            "email_headers-1"
+          ],
+          "ms": 6.804,
+          "chars": 1247,
+          "recall": 1.0,
+          "rr": 1.0,
+          "answer": "При внешнем Reply-To ответы уходят на указанный сторонний адрес, возможно за пределы организации, тогда при отсутствии Reply-To клиент отвечает на адрес из From.",
+          "sources": [
+            "email_headers-2",
+            "email_headers-3"
+          ]
+        }
+      }
+    },
+    {
+      "question": "Что означает HTTP 404 в VirusTotal и как проверить, запускали ли файл на компьютере?",
+      "expected": [
+        "virustotal-4",
+        "file_investigation-3"
+      ],
+      "runs": {
+        "baseline": {
+          "found": [
+            "virustotal-4",
+            "virustotal-5",
+            "virustotal-1"
+          ],
+          "ms": 6.275,
+          "chars": 1137,
+          "recall": 0.5,
+          "rr": 1.0,
+          "answer": "HTTP 404 в VirusTotal означает, что по хешу файла нет отчёта (статус not_found). Проверить, запускали ли файл на компьютере, по фрагментам нельзя — для оценки нужны данные с устройства.",
+          "sources": [
+            "virustotal-4"
+          ]
+        },
+        "hybrid": {
+          "found": [
+            "virustotal-4",
+            "virustotal-5",
+            "virustotal-3"
+          ],
+          "ms": 5.637,
+          "chars": 1144,
+          "recall": 0.5,
+          "rr": 1.0,
+          "answer": "HTTP 404 означает, что VirusTotal не нашёл отчёт по хешу файла (статус not_found); это не считается нулем срабатываний. Проверить, запускали ли файл на компьютере, по фрагментам нельзя — нужно смотреть данные с устройства, а не отчёт VirusTotal.",
+          "sources": [
+            "virustotal-4"
+          ]
+        },
+        "filter": {
+          "found": [
+            "virustotal-4",
+            "virustotal-5",
+            "virustotal-1"
+          ],
+          "ms": 5.625,
+          "chars": 1137,
+          "recall": 0.5,
+          "rr": 1.0,
+          "answer": "HTTP 404 в VirusTotal означает, что по хешу файла нет отчёта (статус not_found). Проверить, запускали ли файл на компьютере, по фрагментам нельзя — для оценки нужны данные с устройства.",
+          "sources": [
+            "virustotal-4"
+          ]
+        },
+        "hybrid_filter": {
+          "found": [
+            "virustotal-4",
+            "virustotal-5",
+            "virustotal-3"
+          ],
+          "ms": 7.046,
+          "chars": 1144,
+          "recall": 0.5,
+          "rr": 1.0,
+          "answer": "HTTP 404 означает, что VirusTotal не нашёл отчёт по хешу файла (статус not_found); это не считается нулем срабатываний. Проверить, запускали ли файл на компьютере, по фрагментам нельзя — нужно смотреть данные с устройства, а не отчёт VirusTotal.",
+          "sources": [
+            "virustotal-4"
+          ]
+        }
+      }
+    },
+    {
+      "question": "Сколько запросов в сутки разрешает бесплатный тариф VirusTotal?",
+      "expected": [],
+      "runs": {
+        "baseline": {
+          "found": [
+            "virustotal-5",
+            "virustotal-2",
+            "virustotal-1"
+          ],
+          "ms": 5.232,
+          "chars": 1283,
+          "answer": "В базе знаний недостаточно данных",
+          "sources": []
+        },
+        "hybrid": {
+          "found": [
+            "virustotal-5",
+            "virustotal-2",
+            "virustotal-1"
+          ],
+          "ms": 4.576,
+          "chars": 1283,
+          "answer": "В базе знаний недостаточно данных",
+          "sources": []
+        },
+        "filter": {
+          "found": [
+            "virustotal-5",
+            "virustotal-2",
+            "virustotal-1"
+          ],
+          "ms": 5.775,
+          "chars": 1283,
+          "answer": "В базе знаний недостаточно данных",
+          "sources": []
+        },
+        "hybrid_filter": {
+          "found": [
+            "virustotal-5",
+            "virustotal-2",
+            "virustotal-1"
+          ],
+          "ms": 5.091,
+          "chars": 1283,
+          "answer": "В базе знаний недостаточно данных",
+          "sources": []
+        }
+      }
+    },
+    {
+      "question": "Какой срок хранения журнала входов установлен в нашей компании?",
+      "expected": [],
+      "runs": {
+        "baseline": {
+          "found": [
+            "signin_history-2",
+            "email_headers-5",
+            "windows_logons-4"
+          ],
+          "ms": 5.301,
+          "chars": 1445,
+          "answer": "В базе знаний недостаточно данных",
+          "sources": []
+        },
+        "hybrid": {
+          "found": [
+            "email_headers-5",
+            "email_auth-4",
+            "signin_history-2"
+          ],
+          "ms": 6.028,
+          "chars": 1507,
+          "answer": "В базе знаний недостаточно данных",
+          "sources": []
+        },
+        "filter": {
+          "found": [
+            "signin_history-2",
+            "signin_history-5",
+            "signin_history-1"
+          ],
+          "ms": 4.677,
+          "chars": 1313,
+          "answer": "В базе знаний недостаточно данных",
+          "sources": []
+        },
+        "hybrid_filter": {
+          "found": [
+            "signin_history-2",
+            "signin_history-5",
+            "signin_history-4"
+          ],
+          "ms": 5.791,
+          "chars": 1326,
+          "answer": "В базе знаний недостаточно данных",
+          "sources": []
+        }
+      }
+    },
+    {
+      "question": "Какой IP-адрес у почтового сервера нашей компании?",
+      "expected": [],
+      "runs": {
+        "baseline": {
+          "found": [
+            "email_headers-1",
+            "email_auth-2",
+            "email_headers-2"
+          ],
+          "ms": 5.441,
+          "chars": 1231,
+          "answer": "В базе знаний недостаточно данных",
+          "sources": []
+        },
+        "hybrid": {
+          "found": [
+            "email_auth-4",
+            "file_investigation-5",
+            "file_investigation-1"
+          ],
+          "ms": 5.127,
+          "chars": 1278,
+          "answer": "В базе знаний недостаточно данных",
+          "sources": []
+        },
+        "filter": {
+          "found": [
+            "email_headers-1",
+            "email_headers-2",
+            "email_headers-4"
+          ],
+          "ms": 5.13,
+          "chars": 1220,
+          "answer": "В базе знаний недостаточно данных",
+          "sources": []
+        },
+        "hybrid_filter": {
+          "found": [
+            "email_headers-1",
+            "email_headers-2",
+            "email_headers-4"
+          ],
+          "ms": 5.65,
+          "chars": 1220,
+          "answer": "В базе знаний недостаточно данных",
+          "sources": []
+        }
+      }
+    }
+  ]
+}

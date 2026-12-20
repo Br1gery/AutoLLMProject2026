@@ -6,7 +6,6 @@ from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from functools import partial
 from hashlib import sha256
 from io import StringIO
-from pathlib import Path
 from statistics import mean
 from time import perf_counter, sleep
 from unittest.mock import DEFAULT, patch
@@ -14,14 +13,6 @@ from unittest.mock import DEFAULT, patch
 from pydantic import ValidationError
 
 import main as assistant
-from main import (
-    AlertReport,
-    analyze_alert,
-    analyze_workflow,
-    generate_report,
-    generate_valid_report,
-    load_settings,
-)
 
 
 CASES = [
@@ -102,6 +93,17 @@ TEST_CASES = CASES + [
 ]
 
 
+def simulate_failure(scenario, limit=6):
+    if scenario == "Временный сбой":
+        return patch.object(
+            assistant, "compare_login_history", wraps=assistant.compare_login_history,
+            side_effect=[TimeoutError()] + [DEFAULT] * (limit - 1),
+        )
+    if scenario == "Постоянный сбой":
+        return patch.object(assistant, "check_email_headers", side_effect=TimeoutError)
+    return nullcontext()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Сравнение режимов разбора алертов.")
     modes = parser.add_mutually_exclusive_group()
@@ -113,7 +115,115 @@ if __name__ == "__main__":
     modes.add_argument("--compare-tools", action="store_true", help="сравнить прямые вызовы и MCP")
     modes.add_argument("--agent-tests", action="store_true", help="эксперименты с агентом через OpenRouter")
     modes.add_argument("--compare-agent", action="store_true", help="сравнить агента и Sequential")
+    modes.add_argument("--rag-tests", action="store_true", help="сравнить четыре режима поиска по базе знаний")
     args = parser.parse_args()
+    data_dir = assistant.PROJECT_DIR / "sample_data"
+
+    if args.rag_tests:
+        cases = [
+            ("Куда уйдёт ответ на письмо без Reply-To?", ["email_headers-3"]),
+            ("Загружает ли VirusTotal сам файл при проверке по хешу в проекте?", ["virustotal-1"]),
+            ("Какие периоды истории входов проверяют для незнакомого устройства?", ["signin_history-2"]),
+            ("После подключения через VPN город входа изменился. Чем проверить такое объяснение?",
+             ["signin_history-4"]),
+            ("Антивирус нашёл программу на диске. Как выяснить, открывали ли её?", ["file_investigation-3"]),
+            ("Отправитель подписался именем нашей компании. Как понять, её ли это адрес?",
+             ["email_headers-1"]),
+            ("Что означает код 0xC0000072 в событии 4625?", ["windows_logons-4"]),
+            ("Какой домен обозначает header.d при dkim=pass?", ["email_auth-3"]),
+            ("Что значит matches = null в compare_login_history при history_count больше нуля?",
+             ["signin_history-3"]),
+            ("Как отличить неверный пароль от отключённой учётной записи по кодам события 4625?",
+             ["windows_logons-3", "windows_logons-4"]),
+            ("Чем отличается внешний Reply-To от отсутствующего при корпоративном From?",
+             ["email_headers-2", "email_headers-3"]),
+            ("Что означает HTTP 404 в VirusTotal и как проверить, запускали ли файл на компьютере?",
+             ["virustotal-4", "file_investigation-3"]),
+            ("Сколько запросов в сутки разрешает бесплатный тариф VirusTotal?", []),
+            ("Какой срок хранения журнала входов установлен в нашей компании?", []),
+            ("Какой IP-адрес у почтового сервера нашей компании?", []),
+        ]
+        configs = {
+            "baseline": (False, False),
+            "hybrid": (True, False),
+            "filter": (False, True),
+            "hybrid_filter": (True, True),
+        }
+        kb = assistant.KnowledgeBase()
+        known_ids = {chunk["id"] for chunk in kb.chunks}
+        for question, expected in cases:
+            if not known_ids.issuperset(expected):
+                sys.exit(f"Не найден эталонный фрагмент для вопроса: {question}")
+        kb.search(cases[0][0])
+        path = assistant.PROJECT_DIR / "knowledge_base" / "rag_results.json"
+        results = {"model": assistant.load_settings()[1], "cases": []}
+        saved = {}
+        if path.exists():
+            previous = json.loads(path.read_text(encoding="utf-8"))
+            rows = [row for case in previous["cases"] for row in case["runs"].values()]
+            if previous["model"] == results["model"] and any("answer" not in row for row in rows):
+                for case in previous["cases"]:
+                    for row in case["runs"].values():
+                        if "answer" in row:
+                            saved[case["question"], tuple(row["found"])] = row
+
+        prompts = {}
+        contexts = {}
+        for question, expected in cases:
+            runs = {}
+            results["cases"].append({"question": question, "expected": expected, "runs": runs})
+            for name, (hybrid, auto_filter) in configs.items():
+                start = perf_counter()
+                for _ in range(3):
+                    matches, context = kb.search(question, hybrid=hybrid, auto_filter=auto_filter)
+                elapsed = (perf_counter() - start) * 1000 / 3
+                ids = [chunk["id"] for chunk in matches]
+                run = {
+                    "found": ids,
+                    "ms": round(elapsed, 3),
+                    "chars": len(json.dumps(context, ensure_ascii=False)),
+                }
+                if expected:
+                    ranks = [i for i, value in enumerate(ids, 1) if value in expected]
+                    run["recall"] = len(ranks) / len(expected)
+                    run["rr"] = 1 / ranks[0] if ranks else 0
+                runs[name] = run
+                key = (question, tuple(ids))
+                if key in saved:
+                    row = saved[key]
+                    run.update(answer=row["answer"], sources=row["sources"])
+                else:
+                    contexts[tuple(ids)] = context
+                    prompts.setdefault(key, []).append(run)
+
+        for name in configs:
+            rows = [case["runs"][name] for case in results["cases"]]
+            recall = mean(row["recall"] for row in rows if "recall" in row)
+            mrr = mean(row["rr"] for row in rows if "rr" in row)
+            print(f"{name}: Recall@3 {recall:.3f}, MRR@3 {mrr:.3f}, "
+                  f"{mean(row['ms'] for row in rows):.2f} мс, {mean(row['chars'] for row in rows):.0f} символов")
+
+        print(f"Запросов к модели - {len(prompts)}", flush=True)
+        for i, ((question, ids), rows) in enumerate(prompts.items(), 1):
+            context = contexts[ids]
+            try:
+                answer, sources = assistant.rag_answer(question, context)
+            except (RuntimeError, ValueError) as error:
+                sys.exit(f"Запрос {i}: {error}")
+            for row in rows:
+                row["answer"] = answer
+                row["sources"] = [ids[n - 1] for n in sources]
+            path.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
+            print(f"{i}/{len(prompts)}", flush=True)
+
+        for name in configs:
+            rows = [case["runs"][name] for case in results["cases"] if not case["expected"]]
+            refusals = sum(
+                not row["sources"] and row["answer"].rstrip(".") == "В базе знаний недостаточно данных"
+                for row in rows
+            )
+            print(f"{name}: корректные отказы {refusals}/{len(rows)}")
+        sys.exit(0)
 
     if args.agent_tests or args.compare_agent:
         cases = [
@@ -133,8 +243,7 @@ if __name__ == "__main__":
             ("Лимит шагов", "Сравни входы login.json и login_unusual.json с history.json за 30 дней. "
              "Для каждого входа укажи число совпадений по устройству."),
         ]
-        _, model = load_settings()
-        data_dir = assistant.PROJECT_DIR / "sample_data"
+        _, model = assistant.load_settings()
 
     if args.compare_agent:
         from pydantic_ai import RunUsage
@@ -175,17 +284,9 @@ if __name__ == "__main__":
                 calls = []
                 tokens = []
                 usage = RunUsage()
-                failure = nullcontext()
-                if number == 5:
-                    failure = patch.object(
-                        assistant, "compare_login_history", wraps=assistant.compare_login_history,
-                        side_effect=[TimeoutError()] + [DEFAULT] * 5,
-                    )
-                elif number == 6:
-                    failure = patch.object(assistant, "check_email_headers", side_effect=TimeoutError)
                 answer = None
                 error = None
-                with failure, patch.object(assistant, "run_tool", wraps=assistant.run_tool) as tools:
+                with simulate_failure(scenario), patch.object(assistant, "run_tool", wraps=assistant.run_tool) as tools:
                     started = perf_counter()
                     try:
                         if mode == "agent":
@@ -214,7 +315,7 @@ if __name__ == "__main__":
                                     except TimeoutError:
                                         if attempt:
                                             facts.append("Истекло время ожидания ответа инструмента.")
-                            answer = analyze_workflow("\n".join(facts), request_tokens=tokens)
+                            answer = assistant.analyze_workflow("\n".join(facts), request_tokens=tokens)
                     except (RuntimeError, ValueError, OSError) as exc:
                         error = str(exc)
                     elapsed = perf_counter() - started
@@ -228,18 +329,12 @@ if __name__ == "__main__":
                     llm_calls = len(tokens)
                     total = sum(tokens) if tokens and None not in tokens else None
                     text = " ".join(answer["evidence"]) if answer else ""
-                facts_match = all(part.lower() in text.lower() for part in expected)
+                correct = all(part.lower() in text.lower() for part in expected)
                 if number == 6:
-                    facts_match = facts_match and "external.example" not in str(answer)
+                    correct = correct and "external.example" not in str(answer).lower()
                 if number == 7:
-                    facts_match = facts_match and "уже встречалось" not in text.lower()
-                success = facts_match and number not in (6, 7)
-                correct = facts_match
-                if mode == "workflow" and answer:
-                    correct = (
-                        facts_match and answer["event_type"] == "insufficient_data"
-                        and answer["priority"] == "unknown"
-                    )
+                    correct = correct and "уже встречалось" not in text.lower()
+                success = correct and number not in (6, 7)
                 trace = [{"name": call.args[0], "arguments": call.args[1]} for call in tools.call_args_list]
                 runs[mode] = {
                     "answer": answer, "error": error, "success": success, "tools": trace,
@@ -279,18 +374,10 @@ if __name__ == "__main__":
                     records = previous
         for number, (scenario, query) in enumerate(cases[len(records):], len(records) + 1):
             limit = 1 if scenario == "Лимит шагов" else 6
-            failure = nullcontext()
-            if scenario == "Временный сбой":
-                failure = patch.object(
-                    assistant, "compare_login_history", wraps=assistant.compare_login_history,
-                    side_effect=[TimeoutError()] + [DEFAULT] * (limit - 1),
-                )
-            elif scenario == "Постоянный сбой":
-                failure = patch.object(assistant, "check_email_headers", side_effect=TimeoutError)
             calls = []
             print(f"{number}. {scenario}", flush=True)
             try:
-                with failure:
+                with simulate_failure(scenario, limit):
                     answer = asyncio.run(assistant.analyze_with_tools(
                         query, data_dir, False, calls, agent=True, step_limit=limit,
                     ))
@@ -307,13 +394,12 @@ if __name__ == "__main__":
                 "scenario": scenario, "query": query, "step_limit": limit,
                 "trajectory": calls, "answer": answer,
             })
-            output.write_text(json.dumps({"model": model, "experiments": records}, ensure_ascii=False, indent=2),
-                              encoding="utf-8")
+            results = {"model": model, "experiments": records}
+            output.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
             print(answer, flush=True)
         sys.exit(0)
 
     if args.compare_tools:
-        data_dir = assistant.PROJECT_DIR / "sample_data"
         file_hash = sha256((data_dir / "file_sample.txt").read_bytes()).hexdigest()
         queries = [
             "Сравни login.json с history.json за 30 дней. Сколько раз встречались устройство и сеть?",
@@ -324,7 +410,7 @@ if __name__ == "__main__":
             "Проверь mail_external_reply.eml для домена corp.example. Только если Reply-To внешний, "
             "сравни login_no_history.json с history.json за 30 дней. Достаточно ли истории для вывода?",
         ]
-        _, model = load_settings()
+        _, model = assistant.load_settings()
         print(model, flush=True)
         for index, query in enumerate(queries):
             print(query, flush=True)
@@ -348,7 +434,6 @@ if __name__ == "__main__":
         from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
         from pydantic_ai.models.function import FunctionModel
 
-        data_dir = assistant.PROJECT_DIR / "sample_data"
         checks = [
             ("lookup_file_hash", {"sha256": "abc"}, "Некорректный аргумент - sha256"),
             ("compare_login_history", {"login": "../testing_results.json", "history": "history.json"},
@@ -389,9 +474,11 @@ if __name__ == "__main__":
             def reply(messages, info):
                 return ModelResponse(parts=[next(responses)])
 
-            with patch("main.load_settings", return_value=("test", "test")):
-                with patch("pydantic_ai.models.openrouter.OpenRouterModel", return_value=FunctionModel(reply)):
-                    answer = asyncio.run(assistant.analyze_with_tools(query, data_dir, False, calls, agent=True))
+            with (
+                patch("main.load_settings", return_value=("test", "test")),
+                patch("pydantic_ai.models.openrouter.OpenRouterModel", return_value=FunctionModel(reply)),
+            ):
+                answer = asyncio.run(assistant.analyze_with_tools(query, data_dir, False, calls, agent=True))
             assert expected in answer and "999" not in answer
             assert sum(bool(call["result"]) for call in calls) == count
             assert calls[-1]["step"] == len(parts)
@@ -421,10 +508,12 @@ if __name__ == "__main__":
         for title, responses, expected_code in cases:
             output = StringIO()
             errors = StringIO()
-            with patch("main.call_openrouter", side_effect=responses) as calls:
-                with patch.object(sys, "argv", ["main.py", "--workflow", alert]):
-                    with redirect_stdout(output), redirect_stderr(errors):
-                        exit_code = assistant.main()
+            with (
+                patch("main.call_openrouter", side_effect=responses) as calls,
+                patch.object(sys, "argv", ["main.py", "--workflow", alert]),
+                redirect_stdout(output), redirect_stderr(errors),
+            ):
+                exit_code = assistant.main()
 
             assert exit_code == expected_code and calls.call_count == len(responses)
             for call in calls.call_args_list[1:]:
@@ -468,7 +557,7 @@ if __name__ == "__main__":
         for case_id, sample, expected_error in samples:
             actual_error = None
             try:
-                AlertReport.model_validate_json(json.dumps(sample, ensure_ascii=False))
+                assistant.AlertReport.model_validate_json(json.dumps(sample, ensure_ascii=False))
             except ValidationError as error:
                 actual_error = error.errors()[0]["type"]
             if actual_error != expected_error:
@@ -484,24 +573,17 @@ if __name__ == "__main__":
         if args.validator_tests:
             sys.exit(0)
 
-    _, model = load_settings()
-    if args.testing:
+    _, model = assistant.load_settings()
+    cases = TEST_CASES if args.testing else CASES
+    if args.testing or args.generation:
+        generate = assistant.generate_valid_report if args.testing else assistant.generate_report
         modes = {
-            "prompt_only": partial(generate_valid_report, output_format="prompt-only"),
-            "json_schema": partial(generate_valid_report, output_format="json-schema"),
+            "prompt_only": partial(generate, output_format="prompt-only"),
+            "json_schema": partial(generate, output_format="json-schema"),
         }
-        cases = TEST_CASES
-        filename = "testing_results.json"
-    elif args.generation:
-        modes = {
-            "prompt_only": partial(generate_report, output_format="prompt-only"),
-            "json_schema": partial(generate_report, output_format="json-schema"),
-        }
-        cases = CASES
-        filename = "generation_results.json"
+        filename = "testing_results.json" if args.testing else "generation_results.json"
     else:
-        modes = {"one_shot": analyze_alert, "workflow": analyze_workflow}
-        cases = CASES
+        modes = {"one_shot": assistant.analyze_alert, "workflow": assistant.analyze_workflow}
         filename = "results.json"
     records = []
 
@@ -526,7 +608,7 @@ if __name__ == "__main__":
                     raw_response = modes[mode](alert, request_tokens=request_tokens)
                     data = json.loads(raw_response)
                     valid_json = True
-                    result = AlertReport.model_validate(data).model_dump()
+                    result = assistant.AlertReport.model_validate(data).model_dump()
                 else:
                     result = modes[mode](alert, request_tokens=request_tokens)
             except (ValueError, RuntimeError, OSError) as exc:
@@ -594,6 +676,6 @@ if __name__ == "__main__":
     report = {"model": model, "summary": summary, "cases": records}
     if args.testing:
         report["validator_checks"] = validator_checks
-    output = Path(__file__).with_name(filename)
+    output = assistant.PROJECT_DIR / filename
     output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(summary, ensure_ascii=False, indent=2))

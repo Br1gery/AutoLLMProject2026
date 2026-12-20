@@ -7,7 +7,7 @@ import sys
 from contextlib import AsyncExitStack
 from http.client import HTTPException
 from pathlib import Path
-from typing import Annotated, Literal, Optional
+from typing import Annotated, Literal
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen, urlretrieve
 
@@ -43,7 +43,7 @@ class AlertReport(BaseModel):
     next_check: str = Field(min_length=1, max_length=300, pattern=r"\S")
     evidence_count: int = Field(ge=0)
     needs_review: bool
-    analyst_note: Optional[str] = None
+    analyst_note: str | None = None
 
     @model_validator(mode="after")
     def check_report(self) -> "AlertReport":
@@ -135,12 +135,18 @@ AGENT_PROMPT = """Ты расследуешь ИБ-инцидент. Сам вы
 Не передавай аналитику проверку, которую можешь выполнить сам.
 При пустой истории новизна неизвестна. Для связи письма со входом нужны данные о доставке.
 Проверяй в VirusTotal только указанный в запросе SHA-256 относящегося к делу файла.
+Для справочного вопроса вызови search_knowledge, в query передай вопрос пользователя дословно.
+Справка не заменяет проверку конкретного события.
 Когда проверки завершены, составь ответ из полей fact всех результатов, по одному на строку.
 Копируй их дословно, без заголовков и Markdown. Если результатов нет, ответь «Недостаточно данных»."""
 
 
 class ToolArguments(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+
+
+class KnowledgeArguments(ToolArguments):
+    query: str = Field(min_length=1, description="Исходный вопрос пользователя без изменений")
 
 
 class LoginArguments(ToolArguments):
@@ -168,7 +174,7 @@ TOOLS = {
 
 
 def load_settings() -> tuple[str, str]:
-    env_path = Path(__file__).with_name(".env")
+    env_path = PROJECT_DIR / ".env"
     settings = {}
     if env_path.is_file():
         for line in env_path.read_text(encoding="utf-8-sig").splitlines():
@@ -187,7 +193,7 @@ def load_settings() -> tuple[str, str]:
 
 
 def request_completion(
-    payload: dict, api_key: str, request_tokens: Optional[list[Optional[int]]] = None
+    payload: dict, api_key: str, request_tokens: list[int | None] | None = None
 ) -> dict:
     payload = {
         "temperature": 0,
@@ -216,6 +222,12 @@ def request_completion(
             raise ValueError
         return choice
     except HTTPError as error:
+        if error.code == 429:
+            detail = error.read().decode("utf-8", errors="replace").lower()
+            if "free-models-per-day" in detail or "daily limit" in detail:
+                raise RuntimeError("OpenRouter вернул HTTP 429. Исчерпан дневной лимит запросов.") from error
+            if "per-minute" in detail:
+                raise RuntimeError("OpenRouter вернул HTTP 429. Превышен лимит запросов в минуту.") from error
         raise RuntimeError(f"OpenRouter вернул HTTP {error.code}.") from error
     except (OSError, HTTPException) as error:
         raise RuntimeError("Не удалось получить ответ от OpenRouter.") from error
@@ -226,8 +238,8 @@ def request_completion(
 def call_openrouter(
     prompt: str, text: str, *,
     output_format: Literal["json-mode", "prompt-only", "json-schema"] = "json-mode",
-    request_tokens: Optional[list[Optional[int]]] = None,
-    correction: Optional[tuple[str, str]] = None,
+    request_tokens: list[int | None] | None = None,
+    correction: tuple[str, str] | None = None,
 ) -> str:
     api_key, model = load_settings()
     payload = {
@@ -274,9 +286,10 @@ def call_openrouter(
 
 
 def tool_file(data_dir: Path, name: str, extension: str) -> Path:
-    if Path(name).anchor or ":" in name or ".." in Path(name).parts:
+    relative = Path(name)
+    if relative.anchor or ":" in name or ".." in relative.parts:
         raise ValueError("Укажи путь относительно папки с данными.")
-    path = (data_dir / name).resolve()
+    path = (data_dir / relative).resolve()
     if not path.is_relative_to(data_dir) or path.suffix.lower() != extension or not path.is_file():
         raise ValueError(f"Нужен файл {extension} в папке с данными.")
     if path.stat().st_size > 10 * 1024 * 1024:
@@ -284,7 +297,7 @@ def tool_file(data_dir: Path, name: str, extension: str) -> Path:
     return path
 
 
-def run_tool(name: str, values: dict, data_dir: Path, source: Optional[str] = None) -> str:
+def run_tool(name: str, values: dict, data_dir: Path, source: str | None = None) -> str:
     if name not in TOOLS:
         raise ValueError("Неизвестный инструмент.")
     _, schema = TOOLS[name]
@@ -362,7 +375,7 @@ def tool_fact(name: str, values: dict, data: dict) -> tuple[str, str]:
 
 
 async def analyze_with_tools(
-    alert: str, data_dir: Path, use_mcp: bool, calls_log: Optional[list[dict]] = None,
+    alert: str, data_dir: Path, use_mcp: bool, calls_log: list[dict] | None = None,
     *, agent: bool = False, step_limit: int = 6, usage=None,
 ) -> str:
     if not alert.strip():
@@ -415,8 +428,18 @@ async def analyze_with_tools(
             target = values.get("eml") or values.get("login") or values.get("sha256")
             source = (name, str(target))
             try:
-                result = run_tool(name, values, data_dir, source=alert)
-                data = json.loads(result)
+                if name == "search_knowledge":
+                    question = KnowledgeArguments.model_validate(values).query.strip()
+                    if question != alert.strip():
+                        raise ValueError("Скопируй исходный вопрос целиком в query.")
+                    fact, sources = answer_from_knowledge(question)
+                    status = "справка" if sources else "недостаточно данных"
+                    data = {"fact": fact}
+                    result = json.dumps(data, ensure_ascii=False)
+                else:
+                    result = run_tool(name, values, data_dir, source=alert)
+                    data = json.loads(result)
+                    fact, status = tool_fact(name, values, data)
             except TimeoutError as error:
                 errors[source] = "Истекло время ожидания ответа инструмента."
                 log(last_step, name, "тайм-аут", arguments)
@@ -431,7 +454,6 @@ async def analyze_with_tools(
                 raise ModelRetry(str(error)) from error
             completed.add(name)
             errors.pop(source, None)
-            fact, status = tool_fact(name, values, data)
             log(last_step, name, status, arguments, result)
             facts.append(fact)
             data["fact"] = fact
@@ -450,6 +472,12 @@ async def analyze_with_tools(
             Tool.from_schema(check, name, description, schema.model_json_schema(), takes_ctx=True, sequential=True)
             for name, (description, schema) in TOOLS.items()
         ]
+        knowledge_schema = KnowledgeArguments.model_json_schema()
+        knowledge_schema["properties"]["query"]["enum"] = [alert.strip()]
+        tools.append(Tool.from_schema(
+            check, "search_knowledge", "Ответить на исходный вопрос по базе знаний об ИБ.",
+            knowledge_schema, takes_ctx=True, sequential=True,
+        ))
         settings = OpenRouterModelSettings(
             temperature=0, max_tokens=2048, timeout=60, parallel_tool_calls=False,
             openrouter_reasoning={"enabled": False},
@@ -479,7 +507,7 @@ async def analyze_with_tools(
         else:
             reason = "Проверки завершены."
             lines = answer.output.strip().splitlines()
-            if facts and sorted(lines) == sorted(facts):
+            if facts and sorted(lines) == sorted("\n".join(facts).splitlines()):
                 facts = lines
             elif facts:
                 reason = "Ответ не совпал с проверками. Использованы факты инструментов."
@@ -597,7 +625,7 @@ def validate_evidence(evidence: object, alert: str) -> None:
             raise ValueError("В ответе есть цитата, которой нет в алерте.")
 
 
-def analyze_alert(alert: str, *, request_tokens: Optional[list[Optional[int]]] = None) -> dict:
+def analyze_alert(alert: str, *, request_tokens: list[int | None] | None = None) -> dict:
     if not alert.strip():
         raise ValueError("Текст алерта пуст.")
 
@@ -612,7 +640,7 @@ def analyze_alert(alert: str, *, request_tokens: Optional[list[Optional[int]]] =
     return report.model_dump()
 
 
-def analyze_workflow(alert: str, *, request_tokens: Optional[list[Optional[int]]] = None) -> dict:
+def analyze_workflow(alert: str, *, request_tokens: list[int | None] | None = None) -> dict:
     if not alert.strip():
         raise ValueError("Текст алерта пуст.")
 
@@ -638,8 +666,8 @@ def analyze_workflow(alert: str, *, request_tokens: Optional[list[Optional[int]]
 def generate_report(
     alert: str, *,
     output_format: Literal["prompt-only", "json-schema"],
-    request_tokens: Optional[list[Optional[int]]] = None,
-    correction: Optional[tuple[str, str]] = None,
+    request_tokens: list[int | None] | None = None,
+    correction: tuple[str, str] | None = None,
     prompt: str = REPORT_PROMPT,
 ) -> str:
     if not alert.strip():
@@ -654,9 +682,9 @@ def generate_report(
 def generate_valid_report(
     alert: str, *,
     output_format: Literal["prompt-only", "json-schema"],
-    request_tokens: Optional[list[Optional[int]]] = None,
-    attempts: Optional[list[dict]] = None,
-    evidence: Optional[list[str]] = None,
+    request_tokens: list[int | None] | None = None,
+    attempts: list[dict] | None = None,
+    evidence: list[str] | None = None,
 ) -> AlertReport:
     prompt = REPORT_PROMPT
     text = alert
@@ -708,6 +736,119 @@ def generate_valid_report(
     raise RuntimeError(f"Не удалось получить валидный отчёт за {max_attempts} попытки. {reason}")
 
 
+class KnowledgeBase:
+    def __init__(self):
+        import onnxruntime as ort
+        from tokenizers import Tokenizer
+
+        path = PROJECT_DIR / "knowledge_base" / "chunks.jsonl"
+        if not path.is_file():
+            raise ValueError("Сначала запусти knowledge_base/prepare.py.")
+        self.chunks = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        if not self.chunks:
+            raise ValueError("База знаний пуста.")
+
+        folder = PROJECT_DIR / ".venv" / "minilm"
+        folder.mkdir(parents=True, exist_ok=True)
+        url = (
+            "https://www.modelscope.cn/models/sentence-transformers/"
+            "paraphrase-multilingual-MiniLM-L12-v2/resolve/master/"
+        )
+        for file in ("tokenizer.json", "onnx/model_quint8_avx2.onnx"):
+            target = folder / Path(file).name
+            if not target.exists():
+                temp = target.with_suffix(".part")
+                urlretrieve(url + file, temp)
+                temp.replace(target)
+
+        self.tokenizer = Tokenizer.from_file(str(folder / "tokenizer.json"))
+        self.encoder = ort.InferenceSession(str(folder / "model_quint8_avx2.onnx"))
+        texts = [f"{c['title']}. {c['section']}. {c['text']}" for c in self.chunks]
+        self.vectors = self.encode(texts)
+        self.words = re.compile(r"\w+(?:[.-]\w+)*")
+        self.tokens = [set(self.words.findall(text.lower())) for text in texts]
+
+    def encode(self, texts):
+        import numpy as np
+
+        batch = self.tokenizer.encode_batch(texts)
+        mask = np.array([item.attention_mask for item in batch], dtype=np.int64)
+        hidden = self.encoder.run(None, {
+            "input_ids": np.array([item.ids for item in batch], dtype=np.int64),
+            "attention_mask": mask,
+            "token_type_ids": np.zeros_like(mask),
+        })[0]
+        vectors = (hidden * mask[:, :, None]).sum(axis=1) / mask.sum(axis=1, keepdims=True)
+        vectors /= np.linalg.norm(vectors, axis=1, keepdims=True)
+        return vectors
+
+    def search(self, question, hybrid=False, auto_filter=False):
+        import numpy as np
+
+        document = None
+        if auto_filter:
+            topics = {
+                "virustotal.md": r"virustotal|last_analysis|lookup_file_hash",
+                "windows_logons.md": r"windows|462[45]|logon type|0xc000",
+                "email_auth.md": r"spf|dkim|dmarc|authentication-results",
+                "email_headers.md": r"письм|почт|отправител|reply-to|from",
+                "signin_history.md": r"вход|vpn|compare_login_history|history_count",
+                "file_investigation.md": r"файл|антивирус|карантин|вложени",
+            }
+            for name, pattern in topics.items():
+                if re.search(pattern, question, re.I):
+                    document = name
+                    break
+        candidates = [i for i, c in enumerate(self.chunks) if document is None or c["document"] == document]
+        if not candidates:
+            raise ValueError("Документ не найден в базе знаний.")
+
+        scores = self.vectors @ self.encode([question])[0]
+        if hybrid:
+            terms = set(self.words.findall(question.lower()))
+            lexical = np.zeros(len(self.chunks))
+            for term in sorted(terms):
+                hits = np.array([term in doc for doc in self.tokens])
+                weight = np.log((len(self.chunks) + 1) / (hits.sum() + 1))
+                lexical += hits * weight
+            if lexical.max() > 0:
+                scores = (scores + lexical / lexical.max()) / 2
+        best = sorted(candidates, key=scores.__getitem__, reverse=True)[:3]
+        matches = [self.chunks[i] for i in best]
+        context = [
+            {"number": i, "title": chunk["title"], "section": chunk["section"], "text": chunk["text"]}
+            for i, chunk in enumerate(matches, 1)
+        ]
+        return matches, context
+
+
+def rag_answer(question, context):
+    prompt = json.dumps({"question": question, "context": context}, ensure_ascii=False)
+    result = parse_object(call_openrouter(RAG_PROMPT, prompt), {"answer", "sources"})
+    answer = result["answer"]
+    sources = result["sources"]
+    if not isinstance(answer, str) or not answer.strip() or not isinstance(sources, list):
+        raise ValueError("Некорректный ответ модели.")
+    if any(type(i) is not int or not 1 <= i <= len(context) for i in sources):
+        raise ValueError("Модель указала источник вне контекста.")
+    return answer.strip(), list(dict.fromkeys(sources))
+
+
+def answer_from_knowledge(question, hybrid=False, auto_filter=True):
+    question = question.strip()
+    if not question:
+        raise ValueError("Укажи вопрос.")
+    matches, context = KnowledgeBase().search(question, hybrid, auto_filter)
+    answer, sources = rag_answer(question, context)
+    if not sources:
+        return "В базе знаний недостаточно данных.", []
+    lines = [answer, "", "Источники"]
+    for i in sources:
+        chunk = matches[i - 1]
+        lines.append(f"- {chunk['document']} - {chunk['section']} ({chunk['id']})")
+    return "\n".join(lines), sources
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Разбор алерта ИБ через OpenRouter.")
     parser.add_argument("alert", nargs="?", metavar="АЛЕРТ", help="текст алерта")
@@ -720,11 +861,11 @@ def main() -> int:
     modes.add_argument("--agent", action="store_true", help="расследование ИБ-инцидента")
     modes.add_argument("--rag", action="store_true", help="ответ по базе знаний")
     parser.add_argument("--hybrid", action="store_true", help="учитывать точные совпадения слов в RAG")
-    parser.add_argument("--document", help="ограничить поиск RAG именем документа")
+    parser.add_argument("--filter", action="store_true", help="выбрать документ по теме вопроса")
     parser.add_argument("--data-dir", type=Path, help="папка с входными файлами для инструментов")
     args = parser.parse_args()
-    if (args.hybrid or args.document is not None) and not args.rag:
-        parser.error("--hybrid и --document используются только с --rag.")
+    if (args.hybrid or args.filter) and not args.rag:
+        parser.error("--hybrid и --filter используются только с --rag.")
     if args.data_dir is not None and not (args.tools or args.mcp or args.agent):
         parser.error("--data-dir используется с --tools, --mcp или --agent.")
     if args.schema:
@@ -735,90 +876,15 @@ def main() -> int:
 
     try:
         if args.rag:
-            import numpy as np
-            import onnxruntime as ort
-            from tokenizers import Tokenizer
-
-            question = args.alert.strip()
-            if not question:
-                raise ValueError("Укажи вопрос.")
-            path = PROJECT_DIR / "knowledge_base" / "chunks.jsonl"
-            if not path.is_file():
-                raise ValueError("Сначала запусти knowledge_base/prepare.py.")
-            chunks = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-            if not chunks:
-                raise ValueError("База знаний пуста.")
-            candidates = [i for i, c in enumerate(chunks) if args.document is None or c["document"] == args.document]
-            if not candidates:
-                raise ValueError("Документ не найден в базе знаний.")
-
-            folder = PROJECT_DIR / ".venv" / "minilm"
-            folder.mkdir(parents=True, exist_ok=True)
-            url = (
-                "https://www.modelscope.cn/models/sentence-transformers/"
-                "paraphrase-multilingual-MiniLM-L12-v2/resolve/master/"
-            )
-            for file in ("tokenizer.json", "onnx/model_quint8_avx2.onnx"):
-                target = folder / Path(file).name
-                if not target.exists():
-                    temp = target.with_suffix(".part")
-                    urlretrieve(url + file, temp)
-                    temp.replace(target)
-
-            tokenizer = Tokenizer.from_file(str(folder / "tokenizer.json"))
-            encoder = ort.InferenceSession(str(folder / "model_quint8_avx2.onnx"))
-            texts = [f"{c['title']}. {c['section']}. {c['text']}" for c in chunks]
-            batch = tokenizer.encode_batch([question, *texts])
-            mask = np.array([item.attention_mask for item in batch], dtype=np.int64)
-            hidden = encoder.run(None, {
-                "input_ids": np.array([item.ids for item in batch], dtype=np.int64),
-                "attention_mask": mask,
-                "token_type_ids": np.zeros_like(mask),
-            })[0]
-            vectors = (hidden * mask[:, :, None]).sum(axis=1) / mask.sum(axis=1, keepdims=True)
-            vectors /= np.linalg.norm(vectors, axis=1, keepdims=True)
-            scores = vectors[1:] @ vectors[0]
-            if args.hybrid:
-                words = re.compile(r"\w+(?:[.-]\w+)*")
-                terms = set(words.findall(question.lower()))
-                lexical = np.zeros(len(texts))
-                tokens = [set(words.findall(text.lower())) for text in texts]
-                for term in terms:
-                    hits = np.array([term in doc for doc in tokens])
-                    weight = np.log((len(texts) + 1) / (hits.sum() + 1))
-                    lexical += hits * weight
-                if lexical.max() > 0:
-                    scores = (scores + lexical / lexical.max()) / 2
-            best = sorted(candidates, key=scores.__getitem__, reverse=True)[:3]
-            matches = [chunks[i] for i in best]
-            context = [
-                {"number": i, "title": chunk["title"], "section": chunk["section"], "text": chunk["text"]}
-                for i, chunk in enumerate(matches, 1)
-            ]
-            prompt = json.dumps({"question": question, "context": context}, ensure_ascii=False)
-            result = parse_object(call_openrouter(RAG_PROMPT, prompt), {"answer", "sources"})
-            answer = result["answer"]
-            sources = result["sources"]
-            if not isinstance(answer, str) or not answer.strip() or not isinstance(sources, list):
-                raise ValueError("Некорректный ответ модели.")
-            if not sources:
-                print("В базе знаний недостаточно данных.")
-                return 0
-            if any(type(i) is not int or not 1 <= i <= len(matches) for i in sources):
-                raise ValueError("Модель указала источник вне контекста.")
-            print(answer.strip())
-            print("\nИсточники")
-            for i in dict.fromkeys(sources):
-                chunk = matches[i - 1]
-                print(f"- {chunk['document']} - {chunk['section']} ({chunk['id']})")
+            answer, _ = answer_from_knowledge(args.alert, args.hybrid, args.filter)
+            print(answer)
             return 0
         if args.tools or args.mcp or args.agent:
             data_dir = (args.data_dir or PROJECT_DIR / "sample_data").resolve()
             print(asyncio.run(analyze_with_tools(args.alert, data_dir, args.mcp, agent=args.agent)))
             return 0
         if args.format:
-            report = generate_valid_report(args.alert, output_format=args.format)
-            result = report.model_dump()
+            result = generate_valid_report(args.alert, output_format=args.format).model_dump()
         else:
             analyze = analyze_workflow if args.workflow else analyze_alert
             result = analyze(args.alert)
